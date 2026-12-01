@@ -14,6 +14,7 @@
     NT.styles.list        [{ id, name }]
     NT.styles.current     the id in use
     NT.styles.use(id)     keep the choice and load the app again in that style
+    NT.styles.url(file)   the address of one of the app's files, as the server tagged it
 
   ?style=<id> in the address chooses a style and keeps it: the way out of one that
   does not work.
@@ -144,6 +145,8 @@
   NT.styles = {
     list: STYLES.map(function (s) { return { id: s.id, name: s.name }; }),
     current: style.id,
+    // The address of one of the app's files ('js/lsp-worker.js'), with its tag where known.
+    url: at,
     scripts: function () {
       var tags = '';
       for (var i = 0; i < CORE.length; i++) tags += '<script src="' + at('js/' + CORE[i] + '.js') + '"><\/script>';

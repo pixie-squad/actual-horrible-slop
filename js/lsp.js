@@ -1,9 +1,12 @@
 /*
   The language server, from the editor's side.
 
-  The local server runs luau-lsp for a signed-in session and talks to it over a
-  WebSocket, one JSON-RPC message per frame (ext/lsp.js states the contract). This is
-  that client and its wiring into Monaco: problems as markers, completion, hovers,
+  luau-lsp runs in the page, in a worker of its own (lsp-worker.js), where the server
+  has the build for the browser: nothing asked of it leaves the browser, signed in or
+  not. Where it has not, or the worker will not run, the local server runs luau-lsp for
+  a signed-in session behind a WebSocket. Either is spoken to the same way, one JSON-RPC
+  message at a time (ext/lsp.js states the contract). This is that client and its
+  wiring into Monaco: problems as markers, completion, hovers,
   parameter hints, inlay hints, go to definition, references, rename and the symbol
   list. How strictly it checks and which lint rules are on is what the editor's
   settings say (editor-prefs.js), sent when a session starts and whenever they change.
@@ -39,6 +42,12 @@
   const defs = new Map();     // definition file name → Promise of its text
   let registered = false;
   let refreshHints = null;    // asks Monaco to read the inlay hints again, once it can
+  let webFailed = 0;          // times the worker would not run on this page
+
+  // Where luau-lsp is: in a worker of this page, or behind the server's socket (which
+  // needs the upstream sign-in, and the demo account does not have it).
+  const web = () => !!info().web && webFailed < 2 && typeof Worker === 'function' && typeof WebAssembly === 'object';
+  const remote = () => !!info().available && NT.api.mode === 'live' && typeof WebSocket === 'function';
 
   const isLuau = (path) => /\.luau?$/i.test(path);
   const bytes = (text) => new TextEncoder().encode(text).length;
@@ -66,7 +75,7 @@
       registered = true;
       register(monaco);
     }
-    const cap = (info().limits || {}).messageBytes || 2097152;
+    let cap = Infinity;        // bytes one message may have: the socket's limit, none in the page
     const key = space.editor.getModel().uri.authority;
     const pending = new Map(); // request id → what to do with the answer
     const open = new Set();    // Luau files the server has as documents
@@ -76,18 +85,12 @@
     const mapped = new Set();  // files the server has as their macros expand them
     const versions = new Map(); // path → the last version the server was given
     let libs = {}, libsSent = '', libsTimer = 0;
-    let socket = null, ready = false, gone = false, parked = false, asleep = false;
+    const looked = new Set();  // library names this session has asked the service for
+    let link = null, ready = false, gone = false, parked = false, asleep = false;
     let seq = 0, attempt = 0, retry = 0, steady = 0, resynced = 0;
 
-    // A message over the server's cap would end the session, so it is left unsent:
-    // the server then simply does not know that one file.
-    function send(msg) {
-      if (!socket || socket.readyState !== 1) return false;
-      const text = JSON.stringify(msg);
-      if (text.length * 3 > cap && bytes(text) > cap) return false;
-      socket.send(text);
-      return true;
-    }
+    // → false when it did not go: nothing to send it to, or (the socket) too large.
+    const send = (msg) => !!link && link.send(msg);
     const notify = (method, params) => send({ jsonrpc: '2.0', method, params });
 
     // → the whole answer ({ result } or { error }), or null when none will come.
@@ -196,7 +199,9 @@
       if (!info().libs || !NT.libs.available()) return;
       const files = {};
       for (const path of space.paths()) files[path] = space.text(path);
-      const found = (await NT.libs.resolve(NT.libs.specs(files), { fresh })).libs;
+      const wanted = NT.libs.specs(files);
+      for (const spec of wanted) looked.add(spec);
+      const found = (await NT.libs.resolve(wanted, { fresh })).libs;
       if (!ready) return;
       const sig = JSON.stringify(Object.keys(found).sort().map((k) => [k, found[k].at]));
       if (sig === libsSent) return;
@@ -212,12 +217,31 @@
           size += cost;
         } else rest.push(spec);
       }
+      // The last of them is asked, to know when the server has them all.
+      const last = rest.pop();
+      if (last === undefined) return void ask('$/nt/libs', { libs: first }).then(arrived);
       notify('$/nt/libs', { libs: first });
       for (const spec of rest) notify('$/nt/lib', { spec, text: libs[spec] });
+      ask('$/nt/lib', { spec: last, text: libs[last] }).then(arrived);
     }
-    const libsLater = () => {
+    // The libraries are there: whoever typed "vec." before they were, and was shown
+    // nothing, is shown its members now.
+    function arrived() {
+      if (!ready) return;
+      if (refreshHints) refreshHints();
+      const ed = space.editor, at = ed.getPosition(), model = ed.getModel();
+      if (!at || !model || !ed.hasTextFocus() || !space.pathOf(model)) return;
+      if (/[.:]$/.test(model.getLineContent(at.lineNumber).slice(0, at.column - 1))) ed.trigger('lsp', 'editor.action.triggerSuggest', {});
+    }
+    // A library the session has not looked for yet is looked for as soon as the typing
+    // pauses; otherwise a while after, to see whether any of them changed.
+    const unseen = (path) => {
+      const text = space.text(path);
+      return text.includes('@') && NT.libs.specs({ [path]: text }).some((spec) => !looked.has(spec));
+    };
+    const libsLater = (soon) => {
       clearTimeout(libsTimer);
-      libsTimer = setTimeout(() => { if (ready) sendLibs(false); }, 1500);
+      libsTimer = setTimeout(() => { if (ready) sendLibs(false); }, soon ? 250 : 1500);
     };
     function closeDocument(path) {
       if (open.delete(path)) notify('textDocument/didClose', { textDocument: { uri: ROOT + path } });
@@ -245,9 +269,12 @@
 
     // luau-lsp does not read JSON, so it calls a require of a JSON file unknown. The
     // bundler does take those: a require that finds a JSON file here is not a problem.
+    // Nor is a library where there is no service to find libraries on (the sample data):
+    // none is looked for there, so none can be said to be missing.
     function known(model, path, d, range) {
       if (!/Unknown require/.test(d.message || '')) return false;
       const spec = /["'`]([^"'`]+)["'`]|\[\[(.+?)\]\]/.exec(model.getValueInRange(range));
+      if (spec && /^@(?!self\/)/.test(spec[1] || spec[2]) && !NT.libs.available()) return true;
       const target = spec && NT.project.resolve(space.paths(), path, spec[1] || spec[2]);
       return !!target && !isLuau(target);
     }
@@ -268,9 +295,7 @@
       })));
     }
 
-    function receive(text) {
-      let msg;
-      try { msg = JSON.parse(text); } catch (e) { return; }
+    function receive(msg) {
       if (!msg || typeof msg !== 'object') return;
       if (msg.method === 'textDocument/publishDiagnostics') return void diagnostics(msg.params);
       if (msg.method === '$/nt/error') return void refused(msg.params || {});
@@ -286,7 +311,7 @@
       if (p.message === 'notification-not-forwarded') return;
       if (Date.now() - resynced < 30000) parked = true;
       resynced = Date.now();
-      if (socket) socket.close(1000);
+      if (link) link.close();
     }
 
     // How strictly to check, which lint rules are on, what to offer (editor-prefs.js).
@@ -301,15 +326,15 @@
     const onPrefs = () => {
       // Most settings are the editor's alone.
       if (JSON.stringify(NT.editorPrefs.server()) === told) return;
-      if (!socket || socket.readyState !== 1) return void wake(); // goes with the next start
+      if (!link || !link.open) return void wake(); // goes with the next start
       tune().then(() => { if (ready && refreshHints) refreshHints(); });
     };
     NT.bus.on('editor', onPrefs);
 
-    async function start(ws) {
+    async function start(l) {
       tune();
       const answer = await ask('initialize', { processId: null, rootUri: 'file:///project', capabilities: {} });
-      if (socket !== ws || !answer || answer.error) return;
+      if (link !== l || !answer || answer.error) return;
       notify('initialized', {});
       mirror();
       for (const path of space.paths()) if (isLuau(path)) openDocument(path);
@@ -321,22 +346,97 @@
       steady = setTimeout(() => { attempt = 0; }, 10000);
     }
 
-    function connect() {
-      clearTimeout(retry);
-      if (gone || parked || socket) return;
-      asleep = false;
+    // luau-lsp in a worker of this page: there to talk to once it says it is ready.
+    function workerLink() {
+      let w;
+      try { w = new Worker(NT.styles.url('js/lsp-worker.js')); } catch (e) {
+        webFailed = 2;
+        return null;
+      }
+      let up = false, over = false;
+      const l = {
+        get open() { return up && !over; },
+        send(msg) {
+          if (!up || over) return false;
+          w.postMessage(msg);
+          return true;
+        },
+        close(code) {
+          if (over) return;
+          over = true;
+          w.terminate();
+          closed(l, code || 1000);
+        },
+      };
+      // It would not load, or it stopped. Twice, and this page asks the socket instead.
+      const broke = () => {
+        if (over) return;
+        webFailed++;
+        l.close(4500);
+      };
+      w.onmessage = (e) => {
+        const msg = e.data;
+        if (msg && msg.nt === 'ready') {
+          up = true;
+          return void start(l);
+        }
+        if (msg && msg.nt === 'failed') return void broke();
+        receive(msg);
+      };
+      w.onerror = broke;
+      w.postMessage({
+        nt: 'start',
+        loader: info().web.loader,
+        wasm: info().web.wasm,
+        defs: (info().definitions || []).map((name) => ({ name, url: NT.ext.url('/lsp/defs/' + name) })),
+      });
+      return l;
+    }
+
+    // luau-lsp on the server, one JSON-RPC message per frame.
+    function socketLink() {
+      const limit = (info().limits || {}).messageBytes || 2097152;
       let ws;
       try {
         ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + (info().socket || '/x/lsp'));
-      } catch (e) { return; }
-      socket = ws;
-      ws.onopen = () => start(ws);
-      ws.onmessage = (e) => { if (typeof e.data === 'string') receive(e.data); };
-      ws.onclose = (e) => {
-        if (socket !== ws) return;
-        socket = null;
-        down(e.code);
+      } catch (e) { return null; }
+      const l = {
+        limit,
+        get open() { return ws.readyState === 1; },
+        // A message over the server's cap would end the session, so it is left unsent:
+        // the server then simply does not know that one file.
+        send(msg) {
+          if (ws.readyState !== 1) return false;
+          const text = JSON.stringify(msg);
+          if (text.length * 3 > limit && bytes(text) > limit) return false;
+          ws.send(text);
+          return true;
+        },
+        close() { ws.close(1000); },
       };
+      ws.onopen = () => start(l);
+      ws.onmessage = (e) => {
+        if (typeof e.data !== 'string') return;
+        let msg;
+        try { msg = JSON.parse(e.data); } catch (x) { return; }
+        receive(msg);
+      };
+      ws.onclose = (e) => closed(l, e.code);
+      return l;
+    }
+
+    function connect() {
+      clearTimeout(retry);
+      if (gone || parked || link) return;
+      asleep = false;
+      link = (web() && workerLink()) || (remote() && socketLink()) || null;
+      cap = (link && link.limit) || Infinity;
+    }
+
+    function closed(l, code) {
+      if (link !== l) return;
+      link = null;
+      down(code);
     }
 
     function down(code) {
@@ -369,7 +469,7 @@
     const onHide = () => {
       asleep = true;
       clearTimeout(retry);
-      if (socket) socket.close(1000);
+      if (link) link.close();
     };
     const onShow = (e) => { if (e.persisted) wake(); };
     window.addEventListener('pagehide', onHide);
@@ -383,7 +483,7 @@
           writes.set(path, setTimeout(() => { writes.delete(path); write(path); }, 400));
           return;
         }
-        libsLater();
+        libsLater(!!info().libs && NT.libs.available() && unseen(path));
         if (!open.has(path)) return;
         // With macros, before or now: the whole file as they expand it.
         if (mapped.has(path) || (view && view.get(path))) return void resend(path);
@@ -417,7 +517,7 @@
         if (isLuau(to)) openDocument(to);
       }),
       space.on('reset', () => {
-        if (socket) socket.close(1000);
+        if (link) link.close();
         else wake();
       }),
     ];
@@ -437,7 +537,7 @@
         window.removeEventListener('pagehide', onHide);
         window.removeEventListener('pageshow', onShow);
         sessions.delete(key);
-        if (socket) socket.close(1000);
+        if (link) link.close();
         else down(1000);
       },
     };
@@ -646,8 +746,7 @@
   }
 
   NT.lsp = {
-    // A session needs the upstream sign-in, which the demo account does not have.
-    available: () => !!info().available && NT.api.mode === 'live' && typeof WebSocket === 'function',
+    available: () => web() || remote(),
     attach,
     serves(model) {
       const s = sessions.get(model.uri.authority);

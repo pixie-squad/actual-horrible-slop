@@ -3,6 +3,14 @@
 
     WS  /x/lsp              one connection = one luau-lsp process = one private workspace
     GET /x/lsp/defs/<name>  a definition file, read-only (text/plain)
+    GET /x/lsp/web/<name>   luau-lsp built for the browser: the script that loads it and
+                            its WebAssembly (tools.web()), for js/lsp-worker.js
+
+  Where the build for the browser is there, the page runs the language server itself, in
+  a worker, and asks this server only for those files and the definitions: no session, no
+  sign-in, nothing of the project leaves the browser. That worker keeps to what is said
+  below of messages, the mirror, libraries and settings; the limits, the paths and the
+  sessions are the socket's alone. The socket is what a page falls back on.
 
   Only signed-in users get a session (at most 3 at a time each, 24 in all unless
   NT_LSP_MAX says otherwise). Each WebSocket text message is one JSON-RPC message.
@@ -62,6 +70,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const core = require('./core');
@@ -113,6 +122,28 @@ const DEFS = (() => {
   }
 })();
 const DEF_BY_NAME = new Map((DEFS || []).map((d) => [d.name, d]));
+
+// The build for the browser: two files, read once. Each is asked for by a tag of what it
+// holds, so a browser keeps it for good. The brotli form is made while the server starts
+// (the WebAssembly is some megabytes); until it is there a file goes as it is.
+const WEB_TYPES = { '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm' };
+const WEB = (() => {
+  const found = tools.web();
+  if (!found || !DEFS) return null;
+  try {
+    const files = new Map();
+    const add = (file) => {
+      const data = fs.readFileSync(file);
+      const entry = { data, type: WEB_TYPES[path.extname(file)], tag: crypto.createHash('sha256').update(data).digest('base64url').slice(0, 16), br: null };
+      zlib.brotliCompress(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }, (err, out) => { if (!err) entry.br = out; });
+      files.set(path.basename(file), entry);
+      return `${SOCKET_PATH}/web/${path.basename(file)}?v=${entry.tag}`;
+    };
+    return { version: found.version, loader: add(found.loader), wasm: add(found.wasm), files };
+  } catch (e) {
+    return null;
+  }
+})();
 
 const norm = (p) => (WIN ? p.replace(/\\/g, '/').toLowerCase() : p);
 const DEF_BY_PATH = new Map((DEFS || []).map((d) => [norm(d.file), d]));
@@ -183,6 +214,10 @@ const SETTINGS = {
     enabled: true, autocompleteEnd: false, suggestImports: false, imports: { enabled: false },
     addParentheses: true, addTabstopAfterParentheses: true, fillCallArguments: true,
     showKeywords: true, showAnonymousAutofilledFunction: true, showDeprecatedItems: true,
+    // Off: with it luau-lsp 1.70 completes from its last full check of the file, in which
+    // a require that has only now come to resolve (its name just typed to the end, its
+    // library just arrived) is still unknown, and stays so.
+    enableFragmentAutocomplete: false,
   },
   hover: { enabled: true, showTableKinds: false, multilineFunctionDefinitions: false, includeStringLength: true },
   signatureHelp: { enabled: true },
@@ -1279,8 +1314,27 @@ module.exports = {
 
   async handle(req, res, url, parts) {
     if (!parts.length) throw new HttpError(426, 'upgrade-required');
-    if (parts.length !== 2 || parts[0] !== 'defs') return false;
+    if (parts.length !== 2 || (parts[0] !== 'defs' && parts[0] !== 'web')) return false;
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method-not-allowed');
+    if (parts[0] === 'web') {
+      const file = WEB && WEB.files.get(parts[1]);
+      if (!file) throw new HttpError(404, 'not-found');
+      const br = file.br && /\bbr\b/.test(String(req.headers['accept-encoding'] || ''));
+      const tag = `"${file.tag}${br ? '-br' : ''}"`;
+      const headers = {
+        etag: tag,
+        'cache-control': url.searchParams.get('v') === file.tag ? 'public, max-age=31536000, immutable' : 'no-cache',
+        vary: 'Accept-Encoding',
+        'x-content-type-options': 'nosniff',
+      };
+      if (req.headers['if-none-match'] === tag) {
+        res.writeHead(304, headers);
+        return void res.end();
+      }
+      const body = br ? file.br : file.data;
+      res.writeHead(200, Object.assign(headers, { 'content-type': file.type, 'content-length': body.length }, br ? { 'content-encoding': 'br' } : null));
+      return void res.end(req.method === 'HEAD' ? undefined : body);
+    }
     const def = DEF_BY_NAME.get(parts[1]);
     if (!def) throw new HttpError(404, 'not-found');
     res.writeHead(200, {
@@ -1304,6 +1358,8 @@ module.exports = {
   info() {
     return {
       available,
+      // The build for the browser, where it is there: { version, loader, wasm } (addresses).
+      web: WEB ? { version: WEB.version, loader: WEB.loader, wasm: WEB.wasm } : null,
       version: tools.version('luau-lsp'),
       socket: SOCKET_PATH,
       root: ROOT_URI,

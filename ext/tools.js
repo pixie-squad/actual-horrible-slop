@@ -10,9 +10,11 @@
   - stylua     formatter                  (ext/format.js)
   - defs       Luau definitions of the game's scripting API, from
                github.com/nulls-mods-community/scripting-docs
+  - web        luau-lsp built for the browser, which a worker of the page runs
+               (js/lsp-worker.js); built by tools/luau-lsp-web/build.js, served by ext/lsp.js
 
-  An extension asks for a path with tools.bin('darklua') or tools.defs(); it gets
-  null when the tool is not installed and reports itself unavailable.
+  An extension asks for a path with tools.bin('darklua'), tools.defs() or tools.web();
+  it gets null when the tool is not installed and reports itself unavailable.
   LUAU_LSP_PATH, DARKLUA_PATH and STYLUA_PATH point at binaries installed some other way.
 */
 'use strict';
@@ -76,6 +78,18 @@ const DEFS = {
   ],
 };
 
+// luau-lsp as a WebAssembly module and the script that loads it: the same version as
+// the binary above, built from the same source (tools/luau-lsp-web/build.js says how)
+// and kept as a release's assets. A new luau-lsp is a new build, published and pinned here.
+const WEB = {
+  version: '1.70.1',
+  base: 'https://github.com/pixie-squad/actual-horrible-slop/releases/download/luau-lsp-web-1.70.1/',
+  files: [
+    ['nt-luau-lsp.js', '0fe5c4218c0e04aa9c457d6134261abd2b78e9b67ba3380888cd51bacdef25f6'],
+    ['nt-luau-lsp.wasm', 'e94713fe33c91bfd8ce8019ce785f68b4159a98e02637c042e75bdf4975ab1a2'],
+  ],
+};
+
 /* ---------- Lookup ---------- */
 
 function isFile(p) {
@@ -96,6 +110,13 @@ function bin(name) {
 function defs() {
   const paths = DEFS.files.map(([file]) => path.join(TOOLS_DIR, 'defs', file));
   return paths.every(isFile) ? paths : null;
+}
+
+// → { version, loader, wasm } (absolute paths) of the build for the browser, or null if
+// either file is missing.
+function web() {
+  const [loader, wasm] = WEB.files.map(([file]) => path.join(TOOLS_DIR, 'luau-lsp-web', file));
+  return isFile(loader) && isFile(wasm) ? { version: WEB.version, loader, wasm } : null;
 }
 
 const version = (name) => (TOOLS[name] ? TOOLS[name].version : null);
@@ -174,9 +195,23 @@ async function fetchDefs(force) {
   return `defs ${DEFS.commit.slice(0, 7)}`;
 }
 
+async function fetchWeb(force) {
+  const dir = path.join(TOOLS_DIR, 'luau-lsp-web');
+  const stamp = path.join(dir, 'version');
+  let have = null;
+  try { have = fs.readFileSync(stamp, 'utf8').trim(); } catch (e) { /* not installed */ }
+  if (!force && web() && have === WEB.version) return `luau-lsp-web ${WEB.version} (already there)`;
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [file, hash] of WEB.files) {
+    fs.writeFileSync(path.join(dir, file), await download(WEB.base + file, hash));
+  }
+  fs.writeFileSync(stamp, WEB.version + '\n');
+  return `luau-lsp-web ${WEB.version}`;
+}
+
 async function fetchAll(force) {
   let failed = false;
-  const jobs = [...Object.keys(TOOLS).map((name) => [name, () => fetchTool(name, force)]), ['defs', () => fetchDefs(force)]];
+  const jobs = [...Object.keys(TOOLS).map((name) => [name, () => fetchTool(name, force)]), ['defs', () => fetchDefs(force)], ['luau-lsp-web', () => fetchWeb(force)]];
   for (const [name, job] of jobs) {
     try { console.log('  ' + (await job())); } catch (e) {
       failed = true;
@@ -186,7 +221,7 @@ async function fetchAll(force) {
   return !failed;
 }
 
-module.exports = { TOOLS_DIR, bin, defs, version, fetchAll };
+module.exports = { TOOLS_DIR, bin, defs, web, version, fetchAll };
 
 if (require.main === module) {
   console.log(`Tools → ${TOOLS_DIR}`);

@@ -65,6 +65,10 @@ function watch(page, { expected = () => false } = {}) {
   });
   page.on('Network.requestWillBeSent', (e) => {
     if (LONG.has(e.type) || /^data:|^blob:/.test(e.request.url)) return;
+    // A script that no tag and no script of the page asked for is a worker's own
+    // (js/lsp-worker.js). It is answered in the worker's session, which this one hears
+    // nothing of, so here it would never finish.
+    if (e.type === 'Script' && e.initiator && e.initiator.type === 'other') return;
     w.inflight.set(e.requestId, e.request.url);
     w.last = Date.now();
   });
