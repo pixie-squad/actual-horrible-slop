@@ -24,3 +24,4 @@ data/
 
 # Results of check/run.js
 check/out/
+upstream.openapi.yaml

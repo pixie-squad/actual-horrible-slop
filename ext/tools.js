@@ -68,11 +68,11 @@ const TOOLS = {
 
 // Loaded in this order: globals.d.luau refers to types declared in types.d.luau.
 const DEFS = {
-  commit: 'dd3625b2ae0f92bca3b63309ecbed74104699653',
-  base: 'https://raw.githubusercontent.com/nulls-mods-community/scripting-docs/dd3625b2ae0f92bca3b63309ecbed74104699653/',
+  commit: '0a901cf87ea5249654e88090a867bbdaa6e5ac8b',
+  base: 'https://raw.githubusercontent.com/nulls-mods-community/scripting-docs/0a901cf87ea5249654e88090a867bbdaa6e5ac8b/',
   files: [
-    ['types.d.luau', '54a8fa42784b55d01c4da33dc2774be14c180101efba4332a564ec99f8b18020'],
-    ['globals.d.luau', '5104b542fa59adefe8403ea0aa9df74e806e4d307ba17634796bc6440503a1df'],
+    ['types.d.luau', '17dc53974c7761229b90f190b3a3e708cd0261942f173e381448b77c5fcbb76e'],
+    ['globals.d.luau', '6ed8b7161742b6d7523ae0d80c2581bebf15fe04a6de9a7831ab863c2340918e'],
   ],
 };
 
