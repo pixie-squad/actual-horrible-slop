@@ -494,6 +494,29 @@
       const t = M.switch(valueOf(p) === 1, (on) => { values[p.id] = on ? 1 : 0; if (values[p.id] === p.default_value) delete values[p.id]; onChange(); }, label);
       return h('div.m-item', h('span.m-item-text', h('span.m-item-headline', label)), t.el);
     }
+    // A number with no two ends to slide between is typed. What is typed holds once the
+    // field is left, as the number it means within the ends there are.
+    if (!NT.params.slides(p)) {
+      const signed = p.min_value == null || p.min_value < 0;
+      const input = h('input.m-param-number', { type: 'text', inputMode: signed ? 'text' : 'numeric', autocomplete: 'off', enterKeyHint: 'done', value: String(valueOf(p)), 'aria-label': label });
+      const set = (v) => {
+        if (v === p.default_value) delete values[p.id];
+        else values[p.id] = v;
+        input.value = String(v);
+        back.hidden = v === p.default_value;
+        onChange();
+      };
+      const back = M.button('Reset', () => { set(p.default_value); input.focus({ preventScroll: true }); }, { variant: 'text' });
+      back.hidden = valueOf(p) === p.default_value;
+      const take = () => {
+        const v = NT.params.number(p, input.value);
+        if (v !== null && v !== valueOf(p)) set(v);
+        else input.value = String(valueOf(p));
+      };
+      input.addEventListener('change', take);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); take(); input.select(); } });
+      return h('div.m-item', h('span.m-item-text', h('span.m-item-headline', label)), back, input);
+    }
     const valueEl = h('span.m-param-value', String(valueOf(p)));
     // Reset goes once it has done its work; the keyboard moves on to the slider it reset.
     const reset = M.button('Reset', () => { s.set(p.default_value); apply(p.default_value); s.el.querySelector('input').focus({ preventScroll: true }); }, { variant: 'text' });
@@ -505,7 +528,7 @@
       reset.hidden = v === p.default_value;
       onChange();
     };
-    const s = M.slider({ min: p.min_value == null ? 0 : p.min_value, max: p.max_value == null ? 100 : p.max_value, value: valueOf(p), label, onInput: apply });
+    const s = M.slider({ min: p.min_value, max: p.max_value, value: valueOf(p), label, onInput: apply });
     return h('div.m-item.col', h('div.m-param-head', h('span.m-item-headline', label), reset, valueEl), s.el);
   }
 
@@ -542,6 +565,98 @@
     return h('div.m-stack.tight', [...groups].map(([gid, list]) => paramGroup(gid, list, values, onChange)));
   }
 
+  // A script's own parameters, for its author: each opens its form, and New Parameter
+  // makes one (NT.params). changed(): what shows the script's parameters reads them again.
+  function editParams(script, params, changed) {
+    let list = NT.params.own(params);
+    const host = h('div.m-settings');
+    const draw = () => host.replaceChildren(list.length
+      ? M.list(list.map((p) => M.item({ headline: p.name, supporting: NT.params.says(p), chevron: true, onClick: () => paramForm(script, p, list, saved, reread) })))
+      : empty('tune', 'No Parameters Yet'));
+    // One saved is in the list at once; a delete, or one taken back, is read again.
+    const saved = (p) => {
+      const i = list.findIndex((x) => x.id === p.id);
+      list = i < 0 ? list.concat(p) : list.map((x, n) => (n === i ? p : x));
+      draw();
+      changed();
+    };
+    const reread = async () => {
+      changed();
+      try {
+        list = NT.params.own(await API.parameters(script.script_id));
+        draw();
+      } catch (e) { /* the page says what it could not read */ }
+    };
+    draw();
+    const d = M.dialog({
+      title: 'Script Parameters',
+      body: host,
+      scroll: true,
+      wide: true,
+      actions: [M.button('New Parameter', () => paramForm(script, null, list, saved, reread), { variant: 'text' }), M.button('Done', () => d.close(), { variant: 'text' })],
+    });
+  }
+
+  // One of them: its name, what it is, the value it starts at and, for a number, the
+  // ends it may have. p: null for a new one. list: the script's own, to tell names apart.
+  function paramForm(script, p, list, saved, removed) {
+    const f = NT.params.form(p, list);
+    const typed = { autocomplete: 'off', inputMode: 'text' };
+    const name = M.field('Name', Object.assign({ value: f.name }, typed));
+    const value = M.field('Default', Object.assign({ value: f.value }, typed));
+    const min = M.field('Minimum', Object.assign({ value: f.min }, typed));
+    const max = M.field('Maximum', Object.assign({ value: f.max }, typed));
+    min.note.textContent = max.note.textContent = 'Optional';
+    const ends = h('div.m-pair', min.row, max.row);
+    // It takes effect with Save, so it is a checkbox (a switch is for what holds at once).
+    const on = M.check('On by default', f.on);
+    let type = f.type;
+    const error = h('p.m-error', { role: 'alert' });
+    const fields = { name, value, min, max };
+    const wrong = (field) => { for (const k of Object.keys(fields)) fields[k].row.classList.toggle('is-error', k === field); };
+    // What a type has and the other has not opens and shuts on its spring (M.reveal).
+    const show = (el, yes, moving) => { if (moving) M.reveal(el, yes); else el.hidden = !yes; };
+    const sync = (moving) => {
+      const bool = type === 'bool';
+      show(on.el, bool, moving);
+      show(value.row, !bool, moving);
+      show(ends, !bool, moving);
+      error.textContent = '';
+      wrong(null);
+    };
+    const kind = M.group(NT.params.types, type, (v) => { type = v; sync(true); });
+    sync(false);
+    const submit = M.button('Save', null, { submit: true });
+    const form = h('form.m-form', { novalidate: true }, name.row, kind.el, on.el, value.row, ends, error,
+      h('div.m-dialog-actions',
+        // Gone at once, with a moment to take it back (params.js).
+        p ? M.button('Delete', () => { d.close(); NT.params.remove(script, p, removed); }, { variant: 'text', danger: true }) : null,
+        h('span.m-gap'),
+        M.button('Cancel', () => d.close(), { variant: 'text' }),
+        submit));
+    const d = M.dialog({ title: p ? 'Parameter' : 'New Parameter', body: form, wide: true });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = NT.params.read({ name: name.input.value, type, value: value.input.value, on: on.value, min: min.input.value, max: max.input.value }, p, list);
+      wrong(r.error ? r.field : null);
+      if (r.error) {
+        error.textContent = r.error;
+        return void fields[r.field].input.focus({ preventScroll: true });
+      }
+      error.textContent = '';
+      submit.disabled = true;
+      try {
+        const made = await NT.params.save(script, p, r.fields);
+        d.close();
+        saved(made);
+      } catch (err) {
+        error.textContent = NT.params.trouble(err);
+        submit.disabled = false;
+      }
+    });
+  }
+
   // A library's name as a local, as the line that uses it writes it: "Vector Math" → vectorMath.
   const localName = (name) => (String(name || '').replace(/[^A-Za-z0-9_]+(.)?/g, (all, c) => (c ? c.toUpperCase() : '')).replace(/^[^A-Za-z_]+/, '') || 'lib').replace(/^./, (c) => c.toLowerCase());
 
@@ -571,11 +686,7 @@
         if (res.type === 'authorDoesNotHaveConnect') {
           UI.toast('The author hasn’t linked Null’s Connect', { warn: true });
         } else if (API.mode === 'live') {
-          const byId = (pid) => {
-            const p = params.find((x) => x.id === pid);
-            return p ? valueOf(p) : 0;
-          };
-          window.location.href = API.battleLink(script, res.token, byId);
+          window.location.href = API.battleLink(script, res.token, params, valueOf);
         } else {
           UI.toast('Battle ready (demo)');
         }
@@ -626,7 +737,10 @@
       if (API.isOutdated(s)) kids.push(h('div.m-banner', M.icon('warning'), h('span', 'Released before the latest scripting API change. It may not work as expected.')));
 
       if (params && params.length) {
-        kids.push(M.header('Parameters'));
+        // Its author makes and changes the script's own from here.
+        const head = M.header('Parameters', owner ? { label: 'Edit', onClick: () => editParams(s, params, () => load().catch((e) => A.failed('refresh', e))) } : null);
+        if (owner) head.lastChild.setAttribute('aria-label', 'Edit Parameters');
+        kids.push(head);
         kids.push(paramGroups(params, values));
       }
       if (releases && releases.length) {
@@ -673,6 +787,8 @@
       lib = lb;
       script = s;
       params = ps || [];
+      // A choice made for a parameter that has since gone, or changed its ends, goes with it.
+      NT.params.fit(values, params);
       releases = rs || [];
       // What came out since this page was last opened here, read before it counts as seen.
       since = NT.seen.since(s, releases);

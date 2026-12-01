@@ -17,10 +17,11 @@
   leaves testing out.
 
     GET    /x/tests/status              { ready, free, queued, clients }
-    POST   /x/tests/runs                { script_id, token, bp, map?, seconds? } → { id }
+    POST   /x/tests/runs                { script_id, token, bp, sp?, map?, seconds? } → { id }
                                         token: a share token for the script, as for a
                                         friendly battle. bp: the battle parameters of a
-                                        room link (32 numbers).
+                                        room link (32 numbers). sp: the script's own, as
+                                        a room link carries them: { name: number | boolean }.
     GET    /x/tests/runs/<id>/events    the run as it happens (server-sent events)
     DELETE /x/tests/runs/<id>           stop it
     POST   /x/tests/warm                a run is likely soon (js/tests.js, expect()).
@@ -112,13 +113,33 @@ function owned(id, who) {
 
 const whole = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
+// A script's own parameters as a room link carries them: each a whole number or a
+// switch, by its name. The room's name has to hold them all.
+const SP = { most: 64, name: 128 };
+function scriptParams(sp) {
+  if (sp === undefined || sp === null) return {};
+  if (typeof sp !== 'object' || Array.isArray(sp)) return null;
+  const names = Object.keys(sp);
+  if (names.length > SP.most) return null;
+  const out = {};
+  for (const name of names) {
+    const v = sp[name];
+    if (!name || name.length > SP.name || name === '__proto__') return null;
+    if (typeof v !== 'boolean' && !whole(v, -2147483648, 2147483647)) return null;
+    out[name] = v;
+  }
+  return out;
+}
+
 async function start(req, res) {
   const who = await user(req);
   core.requireRate('tests', req, 12, 60000);
-  const body = await core.readJson(req, 8192);
+  const body = await core.readJson(req, 16384);
   if (typeof body.script_id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(body.script_id)) throw new core.HttpError(400, 'bad-script');
   if (typeof body.token !== 'string' || !body.token || body.token.length > 400 || /\s/.test(body.token)) throw new core.HttpError(400, 'bad-token');
   if (!Array.isArray(body.bp) || body.bp.length !== 32 || !body.bp.every((v) => whole(v, -100000, 100000))) throw new core.HttpError(400, 'bad-parameters');
+  const sp = scriptParams(body.sp);
+  if (!sp) throw new core.HttpError(400, 'bad-parameters');
   if (body.map !== undefined && body.map !== null && !whole(body.map, 0, 2147483647)) throw new core.HttpError(400, 'bad-map');
   if (body.seconds !== undefined && !whole(body.seconds, SECONDS.least, SECONDS.most)) throw new core.HttpError(400, 'bad-seconds');
 
@@ -129,6 +150,7 @@ async function start(req, res) {
         // Where the game fetches the script from: the service itself, not this server.
         script: `${core.UPSTREAM.origin}/api/scripts/${body.script_id}/content?token=${encodeURIComponent(body.token)}`,
         bp: body.bp,
+        sp,
         map: body.map === undefined ? null : body.map,
         seconds: body.seconds === undefined ? SECONDS.usual : body.seconds,
         // One run at a time each. The runner is told a hash, not who it is.

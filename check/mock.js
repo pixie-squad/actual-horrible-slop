@@ -94,26 +94,17 @@ const CODE = [
   'local speed = 100\n\nlocal function step(dt: number)\n\tspeed = math.min(speed + dt * 15, 280)\n\treturn speed\nend\n\nprint(step(1))\n',
 ];
 
-const GROUPS = {
-  levels: '6256599c-a4d8-400f-a615-6d2ec4848335',
-  buffs: 'eb4afba2-b363-451e-b1bf-4c5b6832f6e3',
-  charges: '57878b05-1b9b-4ade-84ce-17e492d8abeb',
-  other: '9900c3ae-e526-4080-887b-b3b3427d3051',
-  flags: 'f93d2b68-f4d9-44b1-8176-f8f520a68da7',
+// A script's own parameters, as its author made them: [name, type, default, min, max].
+// (The battle's are no longer the service's to list: the app keeps them, js/api.js.)
+const OWN = {
+  'ada-trainer': [['respawnSeconds', 'int', 3, 1, 10], ['splitClock', 'bool', 1], ['laps', 'int', 3, null, null]],
+  'pub-03': [['waves', 'int', 5, 1, 10], ['friendlyFire', 'bool', 0]],
 };
-const int = (name, group, def, min, max) => ({ id: 'p-' + name, name, group_id: group, type: 'int', default_value: def, min_value: min, max_value: max });
-const bool = (name, group, def) => ({ id: 'p-' + name, name, group_id: group, type: 'bool', default_value: def, min_value: 0, max_value: 1 });
-const PARAMETERS = [
-  int('levelHitPoints', GROUPS.levels, 11, 1, 11),
-  int('levelSkillWeapon', GROUPS.levels, 11, 1, 11),
-  int('speedBuffPercent', GROUPS.buffs, 100, 0, 300),
-  int('reloadBuffPercent', GROUPS.buffs, 100, 0, 300),
-  bool('chargeUltiAutomatically', GROUPS.charges, 0),
-  int('automaticTicks', GROUPS.charges, 20, 1, 60),
-  int('botsDifficulty', GROUPS.other, 5, 0, 10),
-  bool('disablePoison', GROUPS.flags, 0),
-  bool('enableChat', GROUPS.flags, 1),
-];
+const parameter = (script, id, name, type, def, min, max) => ({
+  id, script_id: script, group_id: null, name, type, default_value: def,
+  min_value: type === 'bool' ? 0 : min == null ? null : min, max_value: type === 'bool' ? 1 : max == null ? null : max,
+  created_at: ago(2),
+});
 
 const WORDS = ['Low Gravity', 'Sudden Death', 'Super Lab', 'Glass Cannon', 'Pet Parade', 'Turtle Mode', 'Bot Gauntlet', 'Back to Basics', 'Poison Free', 'Level One', 'Speedrun', 'Sandbox', 'Hypercharge', 'Night Shift', 'Mirror Match', 'Slow Motion', 'Heist Rush', 'King of Hill'];
 
@@ -171,6 +162,7 @@ function seed() {
     scripts,
     releases,
     favorites: { 'u-ada': ['pub-01', 'pub-04', 'pub-07', 'pub-10', 'ada-sandbox'], 'u-bob': [] },
+    parameters: Object.fromEntries(Object.keys(OWN).map((id) => [id, OWN[id].map((row, i) => parameter(id, `sp-${id}-${i + 1}`, ...row))])),
     maps: {
       'm-1': { user_map_id: 'm-1', name: 'Canyon Loop', internal_id: '7Kq2mXw9:3', owner: 'u-ada' },
       'm-2': { user_map_id: 'm-2', name: 'Twin Rivers', internal_id: 'Rt81bVzP:1', owner: 'u-ada' },
@@ -385,6 +377,7 @@ function start(opts = {}) {
           if (!owned()) return;
           delete db.scripts[id];
           delete db.releases[id];
+          delete db.parameters[id];
           for (const k of Object.keys(db.favorites)) db.favorites[k] = db.favorites[k].filter((x) => x !== id);
           return send(200, {});
         }
@@ -432,8 +425,49 @@ function start(opts = {}) {
           (db.releases[id] = db.releases[id] || []).unshift({ revision: s.revision, created_at: s.published_at, description: null, content: s.content });
           return send(200, { uuid: id });
         }
-        case 'parameters':
-          return send(200, { parameters: PARAMETERS.map((x) => Object.assign({}, x)) });
+        case 'parameters': {
+          // The script's own. A body that does not fit answers 400 in plain text, as
+          // the real one does; a number is an i32, and an end may be null.
+          const list = (db.parameters[id] = db.parameters[id] || []);
+          const plain = (text) => send(400, undefined, { 'content-type': 'text/plain; charset=utf-8', 'x-mock-error': text });
+          const i32 = (v) => Number.isInteger(v) && v >= -2147483648 && v <= 2147483647;
+          const fits = (d, need) => {
+            if (!d || typeof d !== 'object') return 'expected a map';
+            if (need && typeof d.name !== 'string') return 'missing field `name`';
+            if (d.name !== undefined && typeof d.name !== 'string') return 'invalid type: expected a string';
+            if (need && d.type === undefined) return 'missing field `type`';
+            if (d.type !== undefined && d.type !== 'int' && d.type !== 'bool') return 'unknown variant, expected `int` or `bool`';
+            if (d.default_value !== undefined && !i32(d.default_value)) return 'invalid type: expected i32';
+            for (const k of ['min_value', 'max_value']) if (d[k] !== undefined && d[k] !== null && !i32(d[k])) return 'invalid type: expected i32';
+            return '';
+          };
+          if (p.length === 3) {
+            if (M === 'GET') return send(200, { parameters: list.map((x) => Object.assign({}, x)) });
+            if (M !== 'POST') return err(405);
+            const why = fits(data, true);
+            if (why) return plain(why);
+            if (!owned()) return;
+            // Made without ends: they are set on it afterwards.
+            const made = parameter(id, crypto.randomUUID(), data.name, data.type, data.default_value === undefined ? 0 : data.default_value, null, null);
+            made.created_at = new Date().toISOString();
+            list.push(made);
+            return send(200, Object.assign({}, made));
+          }
+          if (p.length !== 4 || (M !== 'PATCH' && M !== 'DELETE')) return err(404);
+          if (M === 'PATCH') {
+            const why = fits(data, false);
+            if (why) return plain(why);
+          }
+          if (!owned()) return;
+          const at = list.findIndex((x) => x.id === p[3]);
+          if (at < 0) return err(404, 'Parameter not found');
+          if (M === 'DELETE') {
+            list.splice(at, 1);
+            return send(200, {});
+          }
+          for (const k of ['name', 'type', 'default_value', 'min_value', 'max_value']) if (data[k] !== undefined) list[at][k] = data[k];
+          return send(200, {});
+        }
         case 'releases':
           return send(200, { releases: (db.releases[id] || []).map(({ content, ...r }) => r) });
         case 'share': {

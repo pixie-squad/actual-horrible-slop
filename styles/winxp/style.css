@@ -874,6 +874,11 @@ button.w-link:hover { text-decoration: underline; }
 .w-param { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 1.2fr) 34px auto; align-items: center; gap: 6px; }
 .w-param-value { text-align: right; font-variant-numeric: tabular-nums; }
 .w-param .w-btn { min-width: 0; }
+/* A number that is typed: an edit box where the trackbar's value is. */
+.w-param.typed > .w-edit { grid-column: 2 / 4; justify-self: end; width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.w-edit:disabled { background: var(--btn-off); border-color: var(--btn-off-edge); color: var(--gray-text); cursor: default; }
+.w-field:has(> .w-edit:disabled) > label, .w-check:has(> input:disabled) > span { color: var(--gray-text); }
+.w-check:has(> input:disabled) .w-box { background: var(--btn-off); border-color: var(--btn-off-edge); box-shadow: none; }
 /* A property page's rows: the labels in a column as wide as a dialog's, the controls
    starting where the fields of a dialog do; a row's one control takes the rest. */
 .w-props > .w-param { grid-template-columns: 76px minmax(80px, 1fr) 34px auto; }
@@ -1152,6 +1157,7 @@ html[data-theme="dark"] {
   .w-param { grid-template-columns: 1fr 44px auto; }
   .w-props > .w-param { grid-template-columns: 1fr 44px auto; }
   .w-param-name, .w-param.wide > :last-child { grid-column: 1 / -1; }
+  .w-param.typed > .w-edit { grid-column: 1 / 3; justify-self: start; }
   .w-field > label { width: 74px; }
   .w-field + .w-check { margin-left: 80px; }
 }

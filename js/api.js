@@ -80,25 +80,80 @@
     characterPowerPointsRate: 'Showdown buffs from brawlers',
   };
 
-  // Order and offsets the game client expects for battle parameters in a room link.
-  const BATTLE_PARAMS = [
-    ['08d59fd7-b5ba-41c0-ac91-0ec36ad2fda7', 11], ['27debbd9-1800-453b-98cb-778faebf03ec', 11],
-    ['850fa2e7-b6a8-4f65-a4d7-15e730772380', 11], ['0118efa9-4916-4258-896d-08d8fa6cb447', 11],
-    ['67308acc-a26a-423d-9bd4-0a483aaddc16', 100], ['ef7f2daf-ecb6-4b45-b54a-05be2abf3028', 100],
-    ['27df50dd-9b42-480b-ba29-252cb5b7d390', 0], ['d406daa9-299a-4c1f-8e38-7c0b7447f0e3', 0],
-    ['588e2a5d-b1da-4ab1-af06-90fbf82ad845', 0], ['06e2388f-caee-4434-a2b5-729b837d0c63', 100],
-    ['4a66586c-2d0e-48b8-b7a8-82dbd31f60ba', 0], ['9984be89-1a06-469a-b6e4-4fb9cf6fdcc6', 20],
-    ['90c21bbe-dfd4-4bf0-b0a8-26f5a9c193e5', 0], ['19c252fe-337b-4830-b42b-831ccb1fd019', 0],
-    ['7425f7c2-3a70-4655-8a55-aa6e40b55cac', 0], ['a3526238-44ab-4465-b338-a26a0bac9009', 3],
-    ['0f1e4985-d6f2-4acc-8629-bc052fae5df9', 0], ['3b448328-99e4-4c63-ac08-1a6144299386', 0],
-    ['2793b21b-a1b2-47e6-a777-7dde43388332', 0], ['6c60b2c1-90df-4ed6-9d65-f72cb3df959c', 0],
-    ['5e9dfbe2-dc36-4492-b2f7-163b2b61b507', 0], ['3e4e283d-0950-4d29-9694-0b788c6f2151', 0],
-    ['a709ece0-ff74-4271-acae-9fdb0b6edb86', 0], ['6dfa1632-da82-4c48-9028-83b11729396a', 0],
-    ['afc1c68c-34f3-4808-ad44-4d0019fa2a7c', 0], ['9f654a06-ff46-4150-8313-eb602e245103', 0],
-    ['5ba9cf79-aa86-4979-9c60-c3fff5f5503f', 0], ['13d8a58d-aa94-483a-8423-20da88dac86a', 0],
-    ['b464565d-f0c7-4f0d-a178-3cfeaf0bb6dd', 0], ['5a35d6df-3180-4ea0-bb9d-554eae8071cb', 0],
-    ['e8798ee0-3ced-4863-ae18-9c64d49ea7d2', 0], ['e42bf28e-fb71-473e-a90c-e8181a1caf2c', 0],
+  /* ---------- Battle parameters ----------
+     What a friendly battle is played with, whatever the script. The service listed
+     them for every script until December 2026 and no longer does; the game takes them
+     as before, so they are kept here, under the ids the service gave them.
+
+     In the order a room link carries them (bp). Each goes there less its `offset`; a
+     switch with `no` goes as that when it is off. The ends are the game's own (its
+     battle settings page, ext.nulls.gg/battle-settings); a default is what the
+     scripting site plays with now. */
+
+  const [LEVELS, BUFFS, CHARGES, OTHER, FLAGS, ABILITIES, DROPS] = Object.keys(GROUP_LABELS);
+  const int = (id, name, group, def, min, max, offset = 0) => ({ id, name, group, type: 'int', def, min, max, offset });
+  const flag = (id, name, group, def, no) => ({ id, name, group, type: 'bool', def, min: 0, max: 1, offset: 0, no });
+  const BATTLE = [
+    int('08d59fd7-b5ba-41c0-ac91-0ec36ad2fda7', 'levelHitPoints', LEVELS, 11, -8, 100, 11),
+    int('27debbd9-1800-453b-98cb-778faebf03ec', 'levelSkillWeapon', LEVELS, 11, -8, 100, 11),
+    int('850fa2e7-b6a8-4f65-a4d7-15e730772380', 'levelSkillUlti', LEVELS, 11, -8, 100, 11),
+    int('0118efa9-4916-4258-896d-08d8fa6cb447', 'levelServer', LEVELS, 11, -8, 100, 11),
+    int('67308acc-a26a-423d-9bd4-0a483aaddc16', 'speedBuffPercent', BUFFS, 100, 30, 220, 100),
+    int('ef7f2daf-ecb6-4b45-b54a-05be2abf3028', 'reloadBuffPercent', BUFFS, 100, 10, 500, 100),
+    int('27df50dd-9b42-480b-ba29-252cb5b7d390', 'chargeUltiPercent', BUFFS, 100, 0, 500),
+    int('d406daa9-299a-4c1f-8e38-7c0b7447f0e3', 'chargeUltiAutomatically', CHARGES, 0, 0, 100),
+    int('588e2a5d-b1da-4ab1-af06-90fbf82ad845', 'chargeOverchargeAutomatically', CHARGES, 0, 0, 100),
+    int('06e2388f-caee-4434-a2b5-729b837d0c63', 'accessoryCooldownSubtractPercent', OTHER, 100, 0, 200, 100),
+    int('4a66586c-2d0e-48b8-b7a8-82dbd31f60ba', 'additionalPetsCount', OTHER, 0, 0, 20),
+    int('9984be89-1a06-469a-b6e4-4fb9cf6fdcc6', 'poisonDamagePercent', OTHER, 20, 0, 100, 20),
+    int('90c21bbe-dfd4-4bf0-b0a8-26f5a9c193e5', 'regenerationHeroPercent', OTHER, 13, 0, 100),
+    flag('19c252fe-337b-4830-b42b-831ccb1fd019', 'disablePoison', FLAGS, 0),
+    int('7425f7c2-3a70-4655-8a55-aa6e40b55cac', 'botsDifficulty', OTHER, 4, -1, 4),
+    int('a3526238-44ab-4465-b338-a26a0bac9009', 'respawnShieldExpandSeconds', OTHER, 3, 0, 20, 3),
+    flag('0f1e4985-d6f2-4acc-8629-bc052fae5df9', 'hasGadgets', ABILITIES, 1),
+    flag('3b448328-99e4-4c63-ac08-1a6144299386', 'hasStarPowers', ABILITIES, 1),
+    flag('2793b21b-a1b2-47e6-a777-7dde43388332', 'hasOvercharges', ABILITIES, 1),
+    int('6c60b2c1-90df-4ed6-9d65-f72cb3df959c', 'gearsAmount', ABILITIES, 2, 0, 2),
+    int('5e9dfbe2-dc36-4492-b2f7-163b2b61b507', 'boxPowerPoints', DROPS, 1, 0, 10),
+    flag('3e4e283d-0950-4d29-9694-0b788c6f2151', 'disablePoisonProgression', FLAGS, 0),
+    int('a709ece0-ff74-4271-acae-9fdb0b6edb86', 'clientSpawnOffset', OTHER, 0, 0, 10),
+    flag('6dfa1632-da82-4c48-9028-83b11729396a', 'restrictTeamJoin', FLAGS, 0, -1),
+    int('afc1c68c-34f3-4808-ad44-4d0019fa2a7c', 'characterPowerPointsRate', DROPS, 100, 0, 500),
+    flag('9f654a06-ff46-4150-8313-eb602e245103', 'viewSelection', FLAGS, 0),
+    flag('5ba9cf79-aa86-4979-9c60-c3fff5f5503f', 'allowSelfKill', FLAGS, 0),
+    flag('13d8a58d-aa94-483a-8423-20da88dac86a', 'enableChat', FLAGS, 1),
+    flag('b464565d-f0c7-4f0d-a178-3cfeaf0bb6dd', 'hasBuddyGadgets', ABILITIES, 1),
+    flag('5a35d6df-3180-4ea0-bb9d-554eae8071cb', 'hasBuddyStarPowers', ABILITIES, 1),
+    flag('e8798ee0-3ced-4863-ae18-9c64d49ea7d2', 'hasBuddyOvercharges', ABILITIES, 1),
+    int('e42bf28e-fb71-473e-a90c-e8181a1caf2c', 'automaticTicks', CHARGES, 20, 1, 100),
   ];
+  // As a page lists them: a parameter like any the service answers, with no script of
+  // its own, in the order they are named above (PARAM_LABELS).
+  const listed = (b) => ({ id: b.id, script_id: null, group_id: b.group, name: b.name, type: b.type, default_value: b.def, min_value: b.min, max_value: b.max });
+  const SHOWN = Object.keys(PARAM_LABELS).map((name) => BATTLE.find((b) => b.name === name)).filter(Boolean);
+  const battle = () => SHOWN.map(listed);
+
+  // A value as its parameter allows it: a whole number, within the ends it has.
+  const I32 = 2147483647;
+  function within(p, v) {
+    let n = Math.trunc(Number(v));
+    if (!Number.isFinite(n)) n = Number(p.default_value) || 0;
+    if (p.type === 'bool') return n ? 1 : 0;
+    const min = p.min_value == null ? -I32 - 1 : p.min_value, max = p.max_value == null ? I32 : p.max_value;
+    return Math.min(Math.max(n, min), Math.max(min, max));
+  }
+  // What the service takes of a parameter's fields: { name, type, default_value,
+  // min_value, max_value }, those of them that are given.
+  function fieldsOf(o) {
+    const out = {};
+    if (o.name !== undefined) out.name = String(o.name);
+    if (o.type !== undefined) out.type = o.type === 'bool' ? 'bool' : 'int';
+    for (const k of ['default_value', 'min_value', 'max_value']) {
+      if (o[k] === undefined) continue;
+      out[k] = o[k] === null && k !== 'default_value' ? null : Math.trunc(Number(o[k])) || 0;
+    }
+    return out;
+  }
 
   class StatusError extends Error {
     constructor(status, message) {
@@ -261,7 +316,7 @@
        UserRegister, UserLogin, UserLogout, UserPasswordChange      target: the user
        ScriptCreate, ScriptDelete, FavoriteAdd, FavoriteRemove      the script
        ScriptPublish    changes: { revision } when it could be read back
-       ScriptUpdate     changes: { content | name | description | map: true, count }
+       ScriptUpdate     changes: { content | name | description | map | parameters: true, count }
        MapCreate, MapDelete                                         the map
        MapUpdate        changes: { name | map_internal_id: true }
 
@@ -301,6 +356,8 @@
       if (n === 2 && M === 'DELETE') return { type: 'ScriptDelete', target: b };
       if (n === 3 && c === 'publish' && M === 'POST') return { type: 'ScriptPublish', target: b };
       if (n === 3 && SCRIPT_FIELDS[c] && SCRIPT_FIELDS[c].includes(M)) return { type: 'ScriptUpdate', target: b, field: c };
+      // One of its parameters made, changed or deleted.
+      if (c === 'parameters' && ((n === 3 && M === 'POST') || (n === 4 && (M === 'PATCH' || M === 'DELETE')))) return { type: 'ScriptUpdate', target: b, field: c };
     }
     if (a === 'maps') {
       const made = data && data.user_map;
@@ -858,11 +915,14 @@
     isOutdated(script) {
       return !!script && new Date(script.published_at || script.updated_at) < API_BREAK;
     },
+    // A battle parameter is called by what it does; a script's own, by the name its
+    // author gave it.
     paramLabel(p) {
-      return PARAM_LABELS[p.name] || PARAM_LABELS[String(p.id).replace(/-/g, '')] || p.name || p.id;
+      return (!p.script_id && PARAM_LABELS[p.name]) || p.name || p.id;
     },
+    // A script's own parameters are in no group of the service's: they are the script's.
     groupLabel(id) {
-      return GROUP_LABELS[id] || 'Parameters';
+      return GROUP_LABELS[id] || 'Script';
     },
 
     /* ----- Auth ----- */
@@ -1192,10 +1252,58 @@
         },
       };
     },
+    // What a script is played with: its own parameters (script_id is the script's), as
+    // its author made them, then the battle's (script_id null), which every script has.
     async parameters(id) {
-      if (this.mode === 'live') return (await live(`/scripts/${encodeURIComponent(id)}/parameters`)).parameters;
+      if (this.mode === 'live') {
+        const list = (await live(`${at(id)}/parameters`)).parameters;
+        return (Array.isArray(list) ? list : []).filter((p) => p && p.script_id).concat(battle());
+      }
       await lag();
-      return NT.demoParameters.map((p) => Object.assign({}, p));
+      const s = db.scripts[id];
+      return ((s && s.parameters) || []).map((p) => Object.assign({}, p)).concat(battle());
+    },
+    // A new parameter of one's own script. fields: { name, type: 'int' | 'bool',
+    // default_value, min_value, max_value } (the ends: null for none) → the parameter.
+    async addParameter(id, fields) {
+      const f = fieldsOf(Object.assign({ type: 'int', default_value: 0 }, fields));
+      const ends = { min_value: f.type === 'bool' ? 0 : f.min_value == null ? null : f.min_value, max_value: f.type === 'bool' ? 1 : f.max_value == null ? null : f.max_value };
+      if (this.mode === 'live') {
+        // It is made without ends; they are set on it then.
+        const made = await live(`${at(id)}/parameters`, { method: 'POST', body: { name: f.name, type: f.type, default_value: f.default_value } });
+        if (!made || !made.id) throw new StatusError(502, 'no parameter');
+        const same = (a, b) => (a == null ? null : a) === (b == null ? null : b);
+        if (!same(ends.min_value, made.min_value) || !same(ends.max_value, made.max_value)) {
+          await live(`${at(id)}/parameters/${encodeURIComponent(made.id)}`, { method: 'PATCH', body: ends, quiet: true });
+        }
+        return Object.assign({ script_id: id, group_id: null }, made, ends);
+      }
+      await lag();
+      const s = ownScript(id);
+      const p = Object.assign({ id: 'sp-' + uid(8), script_id: id, group_id: null, name: f.name, type: f.type, default_value: f.default_value, created_at: new Date().toISOString() }, ends);
+      (s.parameters = s.parameters || []).push(p);
+      logEvent('ScriptUpdate', id, { parameters: true });
+      persist();
+      return Object.assign({}, p);
+    },
+    // patch: those of a parameter's fields that change.
+    async setParameter(id, paramId, patch) {
+      const f = fieldsOf(patch);
+      if (this.mode === 'live') return void (await live(`${at(id)}/parameters/${encodeURIComponent(paramId)}`, { method: 'PATCH', body: f }));
+      await lag();
+      const p = (ownScript(id).parameters || []).find((x) => x.id === paramId);
+      if (!p) throw new StatusError(404, 'parameter not found');
+      Object.assign(p, f);
+      logEvent('ScriptUpdate', id, { parameters: true });
+      persist();
+    },
+    async removeParameter(id, paramId) {
+      if (this.mode === 'live') return void (await live(`${at(id)}/parameters/${encodeURIComponent(paramId)}`, { method: 'DELETE' }));
+      await lag();
+      const s = ownScript(id);
+      s.parameters = (s.parameters || []).filter((x) => x.id !== paramId);
+      logEvent('ScriptUpdate', id, { parameters: true });
+      persist();
     },
     async releases(id) {
       if (this.mode === 'live') return (await live(`/scripts/${encodeURIComponent(id)}/releases`)).releases;
@@ -1218,17 +1326,36 @@
       if (s && db.users[s.author_uuid] && db.users[s.author_uuid].no_connect) return { type: 'authorDoesNotHaveConnect' };
       return { type: 'success', token: 'demo' };
     },
-    // The battle parameters as a room link carries them: in the game client's order,
-    // each less its offset. valueOf(parameter id) → its value.
+    // A value as its parameter allows it: a whole number within its ends, 0 or 1 for a switch.
+    within,
+    // The battle parameters as a room link carries them (bp): in the game client's
+    // order, each less its offset. valueOf(parameter) → its value, as chosen on a page.
     battleParams(valueOf) {
-      return BATTLE_PARAMS.map(([id, offset]) => Number(valueOf(id)) - offset);
+      return BATTLE.map((b) => {
+        const p = listed(b);
+        const v = within(p, valueOf(p));
+        return b.type === 'bool' && b.no != null && !v ? b.no : v - b.offset;
+      });
+    },
+    // A script's own parameters as a room link carries them (sp): each by its name, a
+    // switch as true or false. params: the script's parameters; the battle's are left out.
+    scriptParams(params, valueOf) {
+      const out = {};
+      for (const p of params || []) {
+        if (!p || !p.script_id || typeof p.name !== 'string') continue;
+        const v = within(p, valueOf(p));
+        out[p.name] = p.type === 'bool' ? v === 1 : v;
+      }
+      return out;
     },
     // Build the room link the game client opens to start a friendly battle.
-    battleLink(script, token, valueOf) {
+    //   params: the script's parameters (parameters()); valueOf(parameter) → its value
+    battleLink(script, token, params, valueOf) {
       const payload = {
         realm: 'experiment:scripts',
         script: `${UPSTREAM_API}/scripts/${script.script_id}/content?token=${encodeURIComponent(token)}`,
         bp: this.battleParams(valueOf),
+        sp: this.scriptParams(params, valueOf),
       };
       if (script.user_map_internal_id != null) payload.map = script.user_map_internal_id;
       const encoded = base62(new TextEncoder().encode(JSON.stringify(payload)));

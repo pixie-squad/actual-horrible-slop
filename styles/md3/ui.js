@@ -881,7 +881,7 @@
     const confirmPw = M.field('Confirm', { type: 'password', autocomplete: 'new-password' });
     const error = h('p.m-error', { role: 'alert', hidden: true });
     const say = (text) => {
-      if (text) say(text);
+      if (text) error.textContent = text;
       M.reveal(error, !!text);
     };
     const submit = M.button('Save', null, { submit: true });

@@ -259,6 +259,16 @@ end)
       ['draft14', 'New Script 4', 'u-demo', 4, null, 0, '', []],
     ];
 
+    // What some of them let whoever plays choose: [name, type, default, min, max].
+    const own = {
+      gauntlet07: [['waves', 'int', 5, 1, 10], ['restSeconds', 'int', 8, 0, 30], ['friendlyFire', 'bool', 0]],
+      trainer11: [['respawnSeconds', 'int', 3, 1, 10], ['splitClock', 'bool', 1], ['laps', 'int', 3, null, null]],
+    };
+    const parameters = (id) => (own[id] || []).map(([name, type, def, min, max], i) => ({
+      id: `sp-${id}-${i + 1}`, script_id: id, group_id: null, name, type, default_value: def,
+      min_value: type === 'bool' ? 0 : min, max_value: type === 'bool' ? 1 : max, created_at: ago(2),
+    }));
+
     const scripts = {};
     const releases = {};
     for (const [id, name, author, updated, published, sample, description, notes] of defs) {
@@ -272,6 +282,7 @@ end)
         user_map_id: id === 'trainer11' ? 'm-1' : null,
         content: id === 'draft14' ? '' : SAMPLES[sample].replace('{{NAME}}', name),
         revision: Math.max(1, notes.length),
+        parameters: parameters(id),
       };
       releases[id] = notes.map((text, i) => ({
         revision: notes.length - i,
@@ -304,50 +315,4 @@ end)
     };
   };
 
-  // Battle parameters offered on every script page (same shape the live API returns).
-  const G = {
-    levels: '6256599c-a4d8-400f-a615-6d2ec4848335',
-    buffs: 'eb4afba2-b363-451e-b1bf-4c5b6832f6e3',
-    charges: '57878b05-1b9b-4ade-84ce-17e492d8abeb',
-    other: '9900c3ae-e526-4080-887b-b3b3427d3051',
-    flags: 'f93d2b68-f4d9-44b1-8176-f8f520a68da7',
-    abilities: '98e6016e-7189-4fbf-bccc-7c9bc5833ddb',
-    drops: 'b964b647-1834-4414-b4a3-e86b0a3c58f6',
-  };
-  const int = (name, group, def, min, max) => ({ id: 'p-' + name, name, group_id: group, type: 'int', default_value: def, min_value: min, max_value: max });
-  const bool = (name, group, def) => ({ id: 'p-' + name, name, group_id: group, type: 'bool', default_value: def, min_value: 0, max_value: 1 });
-
-  NT.demoParameters = [
-    int('levelHitPoints', G.levels, 11, 1, 11),
-    int('levelSkillWeapon', G.levels, 11, 1, 11),
-    int('levelSkillUlti', G.levels, 11, 1, 11),
-    int('levelServer', G.levels, 11, 1, 11),
-    int('speedBuffPercent', G.buffs, 100, 0, 300),
-    int('reloadBuffPercent', G.buffs, 100, 0, 300),
-    int('chargeUltiPercent', G.buffs, 100, 0, 300),
-    int('accessoryCooldownSubtractPercent', G.buffs, 0, 0, 100),
-    int('poisonDamagePercent', G.buffs, 100, 0, 300),
-    int('regenerationHeroPercent', G.buffs, 100, 0, 300),
-    bool('chargeUltiAutomatically', G.charges, 0),
-    bool('chargeOverchargeAutomatically', G.charges, 0),
-    int('automaticTicks', G.charges, 20, 1, 60),
-    int('additionalPetsCount', G.other, 0, 0, 3),
-    int('botsDifficulty', G.other, 5, 0, 10),
-    int('respawnShieldExpandSeconds', G.other, 3, 0, 10),
-    int('gearsAmount', G.other, 2, 0, 2),
-    bool('disablePoison', G.flags, 0),
-    bool('disablePoisonProgression', G.flags, 0),
-    bool('restrictTeamJoin', G.flags, 0),
-    bool('viewSelection', G.flags, 0),
-    bool('allowSelfKill', G.flags, 1),
-    bool('enableChat', G.flags, 1),
-    bool('hasGadgets', G.abilities, 1),
-    bool('hasStarPowers', G.abilities, 1),
-    bool('hasOvercharges', G.abilities, 1),
-    bool('hasBuddyGadgets', G.abilities, 1),
-    bool('hasBuddyStarPowers', G.abilities, 1),
-    bool('hasBuddyOvercharges', G.abilities, 1),
-    bool('boxPowerPoints', G.drops, 1),
-    bool('characterPowerPointsRate', G.drops, 1),
-  ];
 })();

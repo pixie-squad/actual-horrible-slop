@@ -117,6 +117,30 @@
         onChange();
       }).el;
     }
+    // A number with no two ends to slide between is typed, in an edit box. What is typed
+    // holds once the box is left, as the number it means within the ends there are.
+    if (!NT.params.slides(p)) {
+      const signed = p.min_value == null || p.min_value < 0;
+      const box = W.input({ value: String(valueOf(p)), inputMode: signed ? 'text' : 'numeric', autocomplete: 'off', 'aria-label': name });
+      const set = (v) => {
+        if (v === p.default_value) delete values[p.id];
+        else values[p.id] = v;
+        box.value = String(v);
+        back.disabled = v === p.default_value;
+        onChange();
+      };
+      const back = W.button('Default', () => set(p.default_value));
+      back.disabled = valueOf(p) === p.default_value;
+      const take = () => {
+        const v = NT.params.number(p, box.value);
+        if (v !== null && v !== valueOf(p)) set(v);
+        else box.value = String(valueOf(p));
+      };
+      box.addEventListener('change', take);
+      // (Enter is the dialog's default button's elsewhere: here it takes the number.)
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); take(); box.select(); } });
+      return h('div.w-param.typed', h('span.w-param-name', name), box, back);
+    }
     const valueEl = h('span.w-param-value', String(valueOf(p)));
     const reset = W.button('Default', () => { bar.set(p.default_value); apply(p.default_value); });
     reset.disabled = valueOf(p) === p.default_value;
@@ -127,7 +151,7 @@
       reset.disabled = v === p.default_value;
       onChange();
     };
-    const bar = W.trackbar({ min: p.min_value == null ? 0 : p.min_value, max: p.max_value == null ? 100 : p.max_value, value: valueOf(p), label: name, onInput: apply });
+    const bar = W.trackbar({ min: p.min_value, max: p.max_value, value: valueOf(p), label: name, onInput: apply });
     return h('div.w-param', h('span.w-param-name', name), bar.el, valueEl, reset);
   }
   function paramGroups(params, values, onChange) {
@@ -137,6 +161,111 @@
       groups.get(p.group_id).push(p);
     }
     return [...groups].map(([gid, list]) => W.group(API.groupLabel(gid), list.map((p) => paramRow(p, values, onChange))));
+  }
+
+  // A script's own parameters, for its author, in a list: New and Edit open one's
+  // properties, Delete takes it away (NT.params). changed(): what shows the script's
+  // parameters reads them again.
+  function editParams(script, params, changed) {
+    let own = NT.params.own(params);
+    const dialog = W.dialog({ title: 'Script Parameters', width: 400, height: 300 });
+    const edit = (p) => paramProps(script, p, own, saved);
+    // Gone at once, with a moment to take it back (params.js).
+    const remove = (p) => NT.params.remove(script, p, reread);
+    const list = W.list([
+      { label: 'Name', width: 'minmax(90px, 1fr)', cell: (p) => p.name },
+      { label: 'Type', width: 'minmax(130px, 1.5fr)', cell: (p) => NT.params.says(p) },
+    ], { label: 'Parameters', onOpen: edit, onPick: () => sync(), keys: { Delete: remove } });
+    list.el.classList.add('fill');
+    const editBtn = W.button('Edit…', () => { if (list.picked) edit(list.picked); });
+    const delBtn = W.button('Delete', () => { if (list.picked) remove(list.picked); });
+    const sync = () => { editBtn.disabled = delBtn.disabled = !list.picked; };
+    const show = () => {
+      if (own.length) list.set(own, (a, b) => a.id === b.id);
+      else list.say(blank('No Parameters Yet'));
+      sync();
+    };
+    // One saved is in the list at once; a delete, or one taken back, is read again.
+    const saved = (p) => {
+      const i = own.findIndex((x) => x.id === p.id);
+      own = i < 0 ? own.concat(p) : own.map((x, n) => (n === i ? p : x));
+      show();
+      list.pick(p);
+      changed();
+    };
+    const reread = async () => {
+      changed();
+      try {
+        own = NT.params.own(await API.parameters(script.script_id));
+        show();
+      } catch (e) { /* the window says what it could not read */ }
+    };
+    dialog.body.append(list.el, h('div.w-buttons',
+      W.button('New…', () => paramProps(script, null, own, saved)), editBtn, delBtn,
+      h('span.w-gap'),
+      W.button('Close', () => dialog.close(), { primary: true })));
+    dialog.open();
+    show();
+    list.focus();
+  }
+
+  // One of them: its name, what it is, the value it starts at and, for a number, the
+  // ends it may have. p: null for a new one. own: the script's own, to tell names apart.
+  function paramProps(script, p, own, saved) {
+    const f = NT.params.form(p, own);
+    const typed = { autocomplete: 'off', inputMode: 'text' };
+    const name = W.field('Name:', Object.assign({ value: f.name }, typed));
+    const value = W.field('Default:', Object.assign({ value: f.value }, typed));
+    const min = W.field('Minimum:', Object.assign({ value: f.min }, typed));
+    const max = W.field('Maximum:', Object.assign({ value: f.max }, typed));
+    const on = W.check('On by default', f.on);
+    let type = f.type;
+    const error = h('p.w-error', { role: 'alert' });
+    // What a type has no use for is greyed, as a dialog box does it: nothing moves.
+    const sync = () => {
+      const bool = type === 'bool';
+      on.input.disabled = !bool;
+      value.input.disabled = min.input.disabled = max.input.disabled = bool;
+      error.textContent = '';
+    };
+    const kind = W.radios(NT.params.types.map((t) => [t.value, t.label]), type, (v) => { type = v; sync(); });
+    sync();
+    const submit = W.button('OK', null, { primary: true, submit: true });
+    const dialog = W.dialog({ title: p ? 'Parameter' : 'New Parameter', width: 320 });
+    const form = h('form.w-form', { novalidate: true },
+      h('div.w-fields',
+        name.row,
+        h('div.w-field', h('label', 'Type:'), kind.el),
+        value.row,
+        on.el,
+        min.row,
+        max.row,
+        error),
+      h('div.w-buttons', h('span.w-gap'), submit, W.button('Cancel', () => dialog.close())));
+    dialog.body.append(form);
+    const fields = { name, value, min, max };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = NT.params.read({ name: name.input.value, type, value: value.input.value, on: on.value, min: min.input.value, max: max.input.value }, p, own);
+      if (r.error) {
+        error.textContent = r.error;
+        fields[r.field].input.focus({ preventScroll: true });
+        return void fields[r.field].input.select();
+      }
+      error.textContent = '';
+      submit.disabled = true;
+      try {
+        const made = await NT.params.save(script, p, r.fields);
+        dialog.close();
+        saved(made);
+      } catch (err) {
+        error.textContent = NT.params.trouble(err);
+        submit.disabled = false;
+      }
+    });
+    dialog.open();
+    name.input.select();
   }
 
   // A picture of a size, in the sunken frame a bitmap sits in.
@@ -485,11 +614,7 @@
         if (res.type === 'authorDoesNotHaveConnect') {
           UI.toast('The author hasn’t linked Null’s Connect', { warn: true });
         } else if (API.mode === 'live') {
-          const byId = (pid) => {
-            const p = params.find((x) => x.id === pid);
-            return p ? valueOf(p) : 0;
-          };
-          window.location.href = API.battleLink(script, res.token, byId);
+          window.location.href = API.battleLink(script, res.token, params, valueOf);
         } else {
           UI.toast('Battle ready (demo)');
         }
@@ -544,7 +669,9 @@
         win.setInfo(n ? `${n} changed` : '');
       };
       count();
-      return h('div.w-scroll', paramGroups(params, values, count));
+      // Its author makes and changes the script's own from here.
+      return h('div.w-list-pane', h('div.w-scroll.fill', paramGroups(params, values, count)),
+        API.isOwner(script) ? h('div.w-buttons.left', W.button('Edit Parameters…', () => editParams(script, params, () => load()))) : null);
     }
 
     function history() {
@@ -612,6 +739,8 @@
       lib = lb;
       script = s;
       params = ps || [];
+      // A choice made for a parameter that has since gone, or changed its ends, goes with it.
+      NT.params.fit(values, params);
       releases = rs || [];
       // What came out since this page was last opened here, read before it counts as seen.
       since = NT.seen.since(s, releases);

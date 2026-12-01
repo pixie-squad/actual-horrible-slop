@@ -178,7 +178,8 @@
 
   function sectionHeader(title, action) {
     return h('div.section-header', h('h2', title),
-      action ? h('button', { type: 'button', onclick: action.onClick }, action.label) : null);
+      // (name: what it is called where its label alone does not say what it acts on.)
+      action ? h('button', { type: 'button', onclick: action.onClick, 'aria-label': action.name || null }, action.label) : null);
   }
 
   function row(o) {
@@ -723,7 +724,22 @@
       resetBtn.hidden = v === p.default_value;
       onChange();
     };
-    const s = UI.slider({ min: p.min_value == null ? 0 : p.min_value, max: p.max_value == null ? 100 : p.max_value, value: valueOf(p), label, onInput: apply });
+    // A number with no two ends to slide between is typed. What is typed holds once the
+    // field is left, as the number it means within the ends there are.
+    if (!NT.params.slides(p)) {
+      const signed = p.min_value == null || p.min_value < 0;
+      const input = h('input.param-number', { type: 'text', inputMode: signed ? 'text' : 'numeric', autocomplete: 'off', enterKeyHint: 'done', value: String(valueOf(p)), 'aria-label': label });
+      const take = () => {
+        const v = NT.params.number(p, input.value);
+        if (v !== null && v !== valueOf(p)) apply(v);
+        input.value = String(valueOf(p));
+      };
+      input.addEventListener('change', take);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); take(); input.select(); } });
+      resetBtn.addEventListener('click', () => { apply(p.default_value); input.value = String(p.default_value); });
+      return h('div.row.param', h('span.row-title', label), resetBtn, input);
+    }
+    const s = UI.slider({ min: p.min_value, max: p.max_value, value: valueOf(p), label, onInput: apply });
     resetBtn.addEventListener('click', () => { s.set(p.default_value); apply(p.default_value); });
     return h('div.row.param.col', h('div.param-head', h('span.row-title', label), resetBtn, valueEl), s.el);
   }
@@ -759,6 +775,87 @@
     return h('div.param-groups', [...groups].map(([gid, list]) => paramGroup(gid, list, values, onChange)));
   }
 
+  // A script's own parameters, for its author: each opens its form, and New Parameter
+  // makes one (NT.params). changed(): what shows the script's parameters reads them again.
+  function paramsSheet(script, params, changed) {
+    let list = NT.params.own(params);
+    const host = h('div');
+    const draw = () => host.replaceChildren(list.length
+      ? h('div.list', list.map((p) => row({ title: p.name, subtitle: NT.params.says(p), chevron: true, onClick: () => paramForm(script, p, list, saved, reread) })))
+      : emptyState('sliders', 'No Parameters Yet', null, null, true));
+    // One saved is in the list at once; a delete, or one taken back, is read again.
+    const saved = (p) => {
+      const at = list.findIndex((x) => x.id === p.id);
+      list = at < 0 ? list.concat(p) : list.map((x, i) => (i === at ? p : x));
+      draw();
+      changed();
+    };
+    const reread = async () => {
+      changed();
+      try {
+        list = NT.params.own(await API.parameters(script.script_id));
+        draw();
+      } catch (e) { /* the page says what it could not read */ }
+    };
+    draw();
+    return UI.sheet({ title: 'Script Parameters', body: h('div.form-stack', host,
+      h('button.btn.tint.block', { type: 'button', onclick: () => paramForm(script, null, list, saved, reread) }, 'New Parameter')) });
+  }
+
+  // One of them: its name, what it is, the value it starts at and, for a number, the
+  // ends it may have. p: null for a new one. list: the script's own, to tell names apart.
+  function paramForm(script, p, list, saved, removed) {
+    const f = NT.params.form(p, list);
+    const typed = { autocomplete: 'off', inputMode: 'text' };
+    const name = UI.field('Name', Object.assign({ value: f.name, placeholder: 'Required', enterKeyHint: 'done' }, typed));
+    const value = UI.field('Default', Object.assign({ value: f.value, placeholder: 'Required' }, typed));
+    const min = UI.field('Minimum', Object.assign({ value: f.min, placeholder: 'None' }, typed));
+    const max = UI.field('Maximum', Object.assign({ value: f.max, placeholder: 'None' }, typed));
+    const on = UI.toggle(f.on, null, 'On by Default');
+    const onRow = h('div.row', h('span.row-title', 'On by Default'), on.el);
+    let type = f.type;
+    const error = h('p.form-error', { role: 'alert' });
+    const sync = () => {
+      const bool = type === 'bool';
+      onRow.hidden = !bool;
+      value.row.hidden = min.row.hidden = max.row.hidden = bool;
+      error.textContent = '';
+    };
+    const kind = UI.segmented(NT.params.types, type, (v) => { type = v; sync(); });
+    kind.el.classList.add('seg-inline');
+    sync();
+    const submit = h('button.btn.filled.block', { type: 'submit' }, 'Save');
+    const del = p ? h('button.btn.danger.block', { type: 'button' }, 'Delete Parameter') : null;
+    const form = h('form.form-stack', { novalidate: true },
+      h('div.list', name.row, h('div.row', h('span.row-title', 'Type'), kind.el)),
+      h('div.list', onRow, value.row, min.row, max.row),
+      error, submit, del);
+    const sheet = UI.sheet({ title: p ? 'Parameter' : 'New Parameter', body: form });
+    const inputs = { name: name.input, value: value.input, min: min.input, max: max.input };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = NT.params.read({ name: name.input.value, type, value: value.input.value, on: on.value, min: min.input.value, max: max.input.value }, p, list);
+      if (r.error) {
+        error.textContent = r.error;
+        return void inputs[r.field].focus({ preventScroll: true });
+      }
+      error.textContent = '';
+      submit.disabled = true;
+      try {
+        const made = await NT.params.save(script, p, r.fields);
+        sheet.close();
+        saved(made);
+      } catch (err) {
+        error.textContent = NT.params.trouble(err);
+        submit.disabled = false;
+      }
+    });
+    // Gone at once, with a moment to take it back (params.js).
+    if (del) del.addEventListener('click', () => { sheet.close(); NT.params.remove(script, p, removed); });
+    return sheet;
+  }
+
   P.script = function (id) {
     const page = makePage({ title: 'Script', back: true, large: false, titleAt: 150, narrow: true });
     page.el.classList.add('has-acc');
@@ -791,11 +888,7 @@
         if (res.type === 'authorDoesNotHaveConnect') {
           UI.toast('The author hasn’t linked Null’s Connect', { warn: true });
         } else if (API.mode === 'live') {
-          const byId = (pid) => {
-            const p = params.find((x) => x.id === pid);
-            return p ? valueOf(p) : 0;
-          };
-          window.location.href = API.battleLink(script, res.token, byId);
+          window.location.href = API.battleLink(script, res.token, params, valueOf);
         } else {
           UI.toast('Battle ready (demo)', { icon: 'play' });
         }
@@ -855,7 +948,8 @@
       }
 
       if (params && params.length) {
-        kids.push(sectionHeader('Parameters'));
+        // Its author makes and changes the script's own from here.
+        kids.push(sectionHeader('Parameters', owner ? { label: 'Edit', name: 'Edit Parameters', onClick: () => paramsSheet(s, params, () => load().catch((e) => NT.actions.failed('refresh', e))) } : null));
         kids.push(paramGroups(params, values));
       }
 
@@ -902,6 +996,8 @@
       lib = lb;
       script = s;
       params = ps || [];
+      // A choice made for a parameter that has since gone, or changed its ends, goes with it.
+      NT.params.fit(values, params);
       releases = rs || [];
       // What came out since this page was last opened here, read before it counts as seen.
       since = NT.seen.since(s, releases);

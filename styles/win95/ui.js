@@ -835,10 +835,16 @@
       clearTimeout(undoTimer);
       undo = act;
       undoTimer = setTimeout(() => { if (undo === act) undo = null; }, opts.duration || 6000);
-      if (win && win.note(message, Object.assign({}, opts, { duration: opts.duration || 6000 }))) return;
-      // No window to say it in or to have a menu: then a message box asks.
+      // (Under a dialog box the window's status bar and menu are out of reach.)
+      if (!dialog && win && win.note(message, Object.assign({}, opts, { duration: opts.duration || 6000 }))) return;
+      // No window to say it in or to have a menu: then a message box asks, for as long
+      // as it is left open.
       W.message({ text: message, icon: 'info', buttons: [{ label: act.label, value: true }, { label: 'OK', value: false, primary: true }] })
-        .then((v) => { if (v === true) takeBack(); });
+        .then((v) => {
+          if (v !== true) return;
+          if (undo === act) takeBack();
+          else act.onSelect();
+        });
       return;
     }
     if (win && win.note(message, opts)) return;

@@ -394,12 +394,11 @@
     if (share.type !== 'success') return fail('no-connect');
     if (run.stopped) return run.finish('cancelled', 'cancelled');
 
-    // The client has to be able to leave the battle when its time is up.
-    const value = (p) => (p.name === 'allowSelfKill' ? 1 : values ? values(p) : p.default_value);
-    const bp = API.battleParams((id) => {
-      const p = params.find((x) => x.id === id);
-      return p ? value(p) : 0;
-    });
+    // The client has to be able to leave the battle when its time is up (the battle's
+    // own allowSelfKill, not a parameter of the script's that happens to be called so).
+    const value = (p) => (!p.script_id && p.name === 'allowSelfKill' ? 1 : values ? values(p) : p.default_value);
+    const bp = API.battleParams(value);
+    const sp = API.scriptParams(params, value);
 
     let res, data = null;
     try {
@@ -411,6 +410,7 @@
           script_id: played,
           token: share.token,
           bp,
+          sp,
           map: map === undefined ? (script.user_map_internal_id == null ? null : script.user_map_internal_id) : map,
           seconds: run.seconds,
         }),

@@ -65,7 +65,8 @@
     if (owner) owner.busy(false);
     const set = NT.tests.setup(id);
     let seconds = set.seconds, map = set.map;
-    const values = Object.assign({}, set.values);
+    // (What was kept for a parameter that is gone, or outside the ends it has now, is dropped.)
+    const values = NT.params.fit(Object.assign({}, set.values), params);
     const now = () => JSON.stringify([seconds, map === undefined ? '' : map, Object.keys(values).sort().map((k) => [k, values[k]])]);
     let kept = now();
     const changed = () => { apply.disabled = now() === kept; };

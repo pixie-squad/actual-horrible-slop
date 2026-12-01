@@ -68,7 +68,7 @@
   };
   // An update that says which part changed is called by that part.
   const CHANGED = {
-    ScriptUpdate: { name: 'Script Renamed', description: 'Description Edited', map: 'Map Changed' },
+    ScriptUpdate: { name: 'Script Renamed', description: 'Description Edited', map: 'Map Changed', parameters: 'Parameters Edited' },
     MapUpdate: { name: 'Map Renamed' },
   };
 

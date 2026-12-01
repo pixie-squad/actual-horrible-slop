@@ -423,6 +423,9 @@ html[data-theme="dark"] .m-switch-handle { background: #bdbdbd; }
 .m-param-head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .m-param-head .m-item-headline { flex: 1; }
 .m-param-value { min-width: 36px; text-align: right; font: 500 14px/20px var(--font); font-variant-numeric: tabular-nums; color: var(--on-surface-2); }
+.m-param-number { flex: none; width: 104px; height: 40px; padding: 0 12px; border-radius: var(--r) var(--r) 0 0; background: var(--fill); box-shadow: inset 0 -1px 0 var(--on-surface-3); font: 400 16px/24px var(--font); font-variant-numeric: tabular-nums; text-align: right; caret-color: var(--primary); }
+.m-param-number:focus { box-shadow: inset 0 -2px 0 var(--primary); }
+.m-pair { display: flex; gap: 12px; }
 .m-disclosure > .msr { transition: transform var(--m-spatial-fast-dur) var(--m-spatial-fast); }
 .m-disclosure[aria-expanded="true"] > .msr { transform: rotate(180deg); }
 .m-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--m-spatial-dur) var(--m-spatial); }

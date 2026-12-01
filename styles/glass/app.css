@@ -835,6 +835,9 @@ button.row:active, a.row:active { background: var(--fill); }
 .param-head { display: flex; align-items: center; gap: 10px; }
 .param-value { flex: none; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--label-2); }
 .param-reset { flex: none; font-size: 15px; color: var(--accent); }
+/* A number that is typed: a field at the row's trailing edge, its digits where a slider's value is. */
+.row.param > .param-reset { margin-right: 10px; }
+.param-number { flex: none; width: 104px; height: 34px; padding: 0 12px; margin-right: -4px; border-radius: 10px; background: var(--fill); font-size: 17px; text-align: right; font-variant-numeric: tabular-nums; }
 
 .timeline { margin: 0 4px; }
 .timeline li { position: relative; padding: 0 0 22px 28px; }
@@ -1287,7 +1290,7 @@ html[data-solid] .sheet-glass.glass { background-color: color-mix(in srgb, var(-
 
 /* Text fields show where typing goes, where there is a keyboard and pointer to move between them. */
 @media (hover: hover) {
-  .row.field input:focus-visible, .row.field textarea:focus-visible, .inline-edit:focus-visible {
+  .row.field input:focus-visible, .row.field textarea:focus-visible, .inline-edit:focus-visible, .param-number:focus-visible {
     outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
     outline-offset: 4px;
     border-radius: 6px;

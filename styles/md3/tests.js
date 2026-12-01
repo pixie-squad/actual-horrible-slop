@@ -81,7 +81,7 @@
         h('div.m-item.col', h('div.m-param-head', h('span.m-item-headline', 'Duration'), reset, time), slider.el),
         h('div.m-item', h('span.m-item-text', h('span.m-item-headline', 'Map')), mapPick)),
       params.length ? M.header('Parameters') : null,
-      params.length ? M.kit.paramGroups(params, values, keep) : null);
+      params.length ? M.kit.paramGroups(params, NT.params.fit(values, params), keep) : null);
     return M.sheet({ title: 'Test Settings', body, onClose: () => { settingsOpen = false; } });
   };
 

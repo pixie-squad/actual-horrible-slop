@@ -37,6 +37,9 @@
     DEBUG build (NT.tests.start(script, { debug: session.debug })), History
     (NT.history, ed.replace) with Restore and Undo, Library in Details (session.library,
     setLibrary), and .nt-inactive drawn on the lines an #if leaves out (macro-view.js)
+    on a script's page, its parameters to play it with (api.parameters): a number on a
+    slider where NT.params.slides(p), typed where not, a switch; and for its author, its
+    own parameters made, changed and deleted there (NT.params: form, read, save, remove)
     on Scripts, a Libraries list when signed in where NT.libs.available() (NT.libs.list);
     on a library's page, the line that uses it, to copy (NT.libs.spec)
 */
@@ -44,7 +47,7 @@
   'use strict';
   var NT = (window.NT = window.NT || {});
 
-  var CORE = ['util', 'icons', 'data', 'pack', 'api', 'ext', 'luau', 'editor-prefs', 'format', 'macro', 'libs', 'project', 'monaco', 'macro-view', 'lsp', 'media', 'explorer', 'routes', 'session', 'actions', 'tests', 'compare', 'seen', 'history'];
+  var CORE = ['util', 'icons', 'data', 'pack', 'api', 'ext', 'luau', 'editor-prefs', 'format', 'macro', 'libs', 'project', 'monaco', 'macro-view', 'lsp', 'media', 'explorer', 'routes', 'session', 'actions', 'params', 'tests', 'compare', 'seen', 'history'];
 
   var STYLES = [
     {

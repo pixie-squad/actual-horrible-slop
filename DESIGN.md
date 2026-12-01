@@ -21,7 +21,8 @@ it takes after, and its own rules, with their sources, are in
   layout is carried into another.
 - What is the same everywhere is the core: the service (`js/api.js`), addresses
   (`js/routes.js`), the editing session (`js/session.js`), the editor engine
-  (`js/monaco.js`), the explorer (`js/explorer.js`), images (`js/media.js`), test runs
+  (`js/monaco.js`), the explorer (`js/explorer.js`), images (`js/media.js`), a script's own parameters
+  (`js/params.js`), test runs
   (`js/tests.js`), Local History (`js/history.js`), macros (`js/macro.js`,
   `js/macro-view.js`) and libraries (`js/libs.js`). What the app *does* changes there, once. How it *looks* changes in one style.
 - No file in `js/` knows which style is on. It asks the style through what the style
