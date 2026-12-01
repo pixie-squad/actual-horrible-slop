@@ -425,6 +425,19 @@ async function openDetails(page, h) {
   await tap(page, at, h);
 }
 const editorReady = (page) => page.until(() => window.monaco && monaco.editor.getEditors().length && document.querySelector('.code-return'), { timeout: 30000 });
+// Script Parameters, the sheet a script's author changes its own in, up and at rest; and
+// one of them opened in it (the sheet's second step).
+async function openParams(page) {
+  await spot(page, '.section-header button', 'Edit', true);
+  await tap(page, await spot(page, '.section-header button', 'Edit'));
+  await settle(page);
+}
+async function openParam(page, name) {
+  await openParams(page);
+  await tap(page, await spot(page, '.sheet .row .row-title', name));
+  await settle(page);
+}
+const oneSheet = () => (document.querySelectorAll('.sheet-layer').length === 1 ? '' : document.querySelectorAll('.sheet-layer').length + ' sheets');
 
 /* ---------- Scenarios ----------
   { name, path, out?        where, signed out or not
@@ -703,6 +716,74 @@ const SCENARIOS = [
     catch: '.sheet',
     scope: '.sheet',
     expect: gone('.sheet-layer'),
+  },
+  {
+    name: 'step-push',
+    path: '/scripts/ada-trainer',
+    how: 'press a parameter in Script Parameters (its form comes as the sheet’s second step)',
+    setup: openParams,
+    trigger: async (page, h) => tap(page, await spot(page, '.sheet .row .row-title', 'respawnSeconds'), h),
+    catch: '.sheet',
+    scope: '.sheet',
+    expect: () => {
+      const n = document.querySelectorAll('.sheet-layer').length;
+      if (n !== 1) return n + ' sheets';
+      if (document.querySelector('.sheet-gone')) return 'the step that was left is still there';
+      return document.querySelector('.sheet-back:not([hidden])') && document.querySelector('.sheet form') ? '' : 'not at the form, with Back';
+    },
+  },
+  {
+    name: 'step-back',
+    path: '/scripts/ada-trainer',
+    how: 'Escape on a parameter’s form (back to the list, in the same sheet)',
+    setup: (page) => openParam(page, 'respawnSeconds'),
+    trigger: (page, h) => key(page, 'Escape', h),
+    catch: '.sheet',
+    scope: '.sheet',
+    expect: () => {
+      const n = document.querySelectorAll('.sheet-layer').length;
+      if (n !== 1) return n + ' sheets';
+      if (document.querySelector('.sheet-gone')) return 'the step that was left is still there';
+      return document.querySelector('.sheet-back[hidden]') && !document.querySelector('.sheet form') ? '' : 'not back at the list';
+    },
+  },
+  {
+    name: 'form-kind',
+    path: '/scripts/ada-trainer',
+    how: 'Boolean chosen for a number (three rows give way to one, and the sheet to their height)',
+    setup: (page) => openParam(page, 'respawnSeconds'),
+    trigger: async (page, h) => tap(page, await spot(page, '.sheet .seg-item', 'Boolean'), h),
+    catch: '.sheet',
+    scope: '.sheet',
+    expect: () => {
+      if (document.querySelector('.reflow-gone, .is-reflowing')) return 'still changing';
+      const rows = [...document.querySelectorAll('.sheet form .list')][1].querySelectorAll('.row:not([hidden])');
+      return rows.length === 1 ? '' : rows.length + ' rows for a switch';
+    },
+  },
+  {
+    name: 'row-gone',
+    path: '/scripts/ada-trainer',
+    how: 'Delete Parameter, on one made for it (back at the list, its row goes from it)',
+    startNote: 'start includes the step going back',
+    setup: async (page, w) => {
+      await page.eval(async () => {
+        await NT.api.addParameter('ada-trainer', { name: 'spare', type: 'bool', default_value: 0, min_value: 0, max_value: 1 });
+        NT.nav.top().page.onShow();
+      });
+      await w.quiet(400, 10000);
+      await settle(page);
+      await openParam(page, 'spare');
+    },
+    trigger: async (page, h) => tap(page, await spot(page, '.sheet .row.danger', null), h),
+    catch: '.reflow-gone',
+    wait: 4000,
+    scope: '.sheet',
+    expect: () => {
+      if (document.querySelectorAll('.sheet-layer').length !== 1) return 'the sheet is not there';
+      if (document.querySelector('.reflow-gone, .is-reflowing')) return 'still changing';
+      return [...document.querySelectorAll('.sheet .row .row-title')].some((n) => n.textContent === 'spare') ? 'its row is still there' : '';
+    },
   },
   {
     name: 'code-return',

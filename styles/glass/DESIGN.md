@@ -75,13 +75,22 @@ Prefer space and grouping to a line. Where a line is right:
   capsule is Files, Test, More; Details is in More.)
 - Titles: a word or short phrase, under 15 characters.
 
-## 5. Menus
+## 5. Menus and sheets
 
 - Most used first. Related items together, even when one is rarely used.
 - Icons for every item in a group, or for none. No icon when none is clearly right.
 - Destructive items last, red, in their own group.
 - Title-Style Capitalization, no articles, an ellipsis only when more input follows.
 - Keep them short; one level of submenu at most.
+- **One sheet at a time.** A task with a second view is a second step of the same sheet,
+  with Back at the leading end of its header; nothing opens a sheet over a sheet, and
+  no glass lies on a sheet's glass (`UI.sheet`, `push`; a script's parameters and the
+  form of one). Back, and Escape, take back one step; Close, and the page behind,
+  close the sheet.
+- **What is in a sheet is content**: lists, opaque, on the sheet's glass. An action
+  there is a row of its list (one that adds in the accent, one that deletes red, last,
+  in a group of its own) or the one filled button for what the sheet is for. Never a
+  tint washed over the glass: that is neither the content's layer nor the glass's own.
 
 ## 6. Shape
 
@@ -121,6 +130,26 @@ Glass is liquid, not only glass. Its material has a presence and a thickness
   way home, so it lands as the control it left: the last frame and the frame after the
   swap are the same, without a fade to hide anything (`UI.popover`, `UI.sheet`,
   `NT.glass.lensFrom`, `NT.liquid.exact`).
+- **Nothing changes size in one frame.** Content that changes in place (a row comes,
+  goes, or gives way to others; a form says what is wrong) does so on the same spring:
+  its box takes the new height, what stays goes to where it now belongs, what has left
+  fades where it was and what has come fades in where it is. The height is real layout,
+  so the glass that holds it is that tall in every frame (`UI.reflow`, `UI.formError`).
+- **A sheet's steps turn in place.** The next comes from the trailing side as the one
+  before goes to the leading side, one after the other, not through each other; the
+  glass takes the new step's height meanwhile, and Back comes and goes as glass does
+  (`UI.sheet`, `turn`).
+- **What was pressed stays under the finger.** A sheet in the middle of a wide screen
+  keeps its top where it came up while its height changes, and its bottom takes the
+  change, for as far as there is room below: its header, and the control that was
+  pressed for the change, do not go from under the pointer (`UI.sheet`, `keep`).
+- **A sheet lands on what it came out of.** Going back, what is in it has gone before
+  the box can cut it. Into a control that is not glass (a row, a word in the accent)
+  its glass goes by the clock, not by the spring that shrinks it, so it is a drop on
+  the control by the time it is nothing, with the control's own words in it.
+- **What a sheet came out of is still there when it goes back.** A change made in a
+  sheet is shown under it by changing what changed, in place: the page is not drawn
+  again, and the control is the one that was pressed (`reread`, `paramGroups`, pages.js).
 - Pressed glass swells, and the finger pulls it after itself, stretching past its edge
   (`NT.liquid` flex, through `scale` and `translate`). Its light starts under the finger,
   spreads through it and reaches the glass beside it (`.is-lit`, `.is-near`). Pressed
@@ -229,5 +258,13 @@ Controls, symbols and covers, as read on 2026-11-26:
 - [Motion](https://developer.apple.com/design/human-interface-guidelines/motion): feedback that follows the gesture, brief and precise; never a wait on an animation.
 - [Icons](https://developer.apple.com/design/human-interface-guidelines/icons), [SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols): one weight and level of detail across an app, matched to the text beside it; the standard symbols for common actions.
 - [Framework7 Icons](https://framework7.io/icons/) 5.0.5 (MIT): the drawings in `icons.js`.
+
+Sheets and what is in them (sections 5 and 7), as read on 2026-12-01:
+
+- [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets): "Display only one sheet at a time from the main interface"; Back for a step of a flow, which "isn’t intended to dismiss a sheet"; Cancel, Done and Back never all three together.
+- [Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons): one or two prominent buttons in a view, told apart by style, not size; the primary role never on an action that destroys.
+- [Adopting Liquid Glass](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass): sheets and action sheets in the material, lists and forms as content under it; "avoid overcrowding or layering Liquid Glass elements on top of each other".
+- [Build a SwiftUI app with the new design](https://developer.apple.com/videos/play/wwdc2025/323/) (WWDC25): a sheet morphs out of the button that presents it, and back into it.
+- [Motion](https://developer.apple.com/design/human-interface-guidelines/motion): brief and precise; nobody waits on an animation.
 
 Sections 9 and 10, and the parts of 7 not covered above, are this project's own rules.

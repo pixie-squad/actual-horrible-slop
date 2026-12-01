@@ -484,7 +484,7 @@
    trim the outer edge of its glass's rim, and a sheet growing out of a control has to
    arrive with that control's rim, whole (ui.js, UI.sheet). */
 .sheet-content { overflow: hidden; border-radius: inherit; }
-.sheet-content { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sheet-content { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 /* Changing shape (ui.js, UI.sheet): a box of its own, its content held at its resting
    size in the middle and clipped by it. */
 /* No layer of its own while it lands on a control: a layer's sub-pixel offset draws what
@@ -507,6 +507,22 @@
 .sheet-close.glass:not(.has-spec) { box-shadow: 0 2px 8px rgb(0 0 0 / 0.08), inset 0 0 0 0.5px var(--glass-edge); }
 .sheet-body { overflow-y: auto; padding: 4px 16px 20px; overscroll-behavior: contain; scrollbar-width: none; }
 .sheet-body::-webkit-scrollbar { display: none; }
+/* Steps (ui.js, UI.sheet): Back at the leading end from the second step on, the title
+   beside it. The step that is left stays where it was, over the one that comes, until it
+   has gone; the glass takes the height of the one that comes on the way. */
+.sheet-header { position: relative; }
+.sheet-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-back { position: absolute; left: 10px; top: 6px; }
+.sheet-header.has-back { padding-left: 66px; }
+.sheet-gone { position: absolute; margin: 0; pointer-events: none; }
+.sheet-body.sheet-gone { overflow: hidden; }
+
+/* Content that changes in place (ui.js, UI.reflow): the box keeps what is in it at its
+   own size while its height is on the way, and what has left lies over it where it was. */
+.is-reflowing { position: relative; overflow: hidden; }
+.is-reflowing > * { flex-shrink: 0; }
+.reflow-gone { position: absolute; inset: 0; pointer-events: none; }
+.reflow-gone > .row:not(.sep)::before { content: none; }
 
 /* ---------- Content components ---------- */
 
@@ -613,6 +629,7 @@
   font-size: 17px;
 }
 .row + .row::before,
+.reflow-gone > .row.sep::before,
 .collapsible-inner > .row::before {
   content: "";
   position: absolute;
@@ -648,6 +665,10 @@ button.row:active, a.row:active { background: var(--fill); }
 .form-stack { display: flex; flex-direction: column; gap: 14px; }
 .form-error { color: var(--red); font-size: 13px; line-height: 18px; margin: -4px 16px 0; }
 .form-error:empty { display: none; }
+/* One that opens and closes in place (ui.js, UI.formError): it takes no room, and no gap
+   of the stack's, while there is nothing to say. */
+.form-stack > .form-note { margin-top: -14px; }
+.form-note .form-error { margin: 0 16px; padding-top: 10px; }
 
 /* Disclosure groups. */
 .disclosure .icon { color: var(--label-3); transition: transform var(--dur-bouncy) var(--spring-bouncy); }

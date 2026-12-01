@@ -236,20 +236,20 @@
       const libRow = NT.project.multi() && NT.libs.available()
         ? h('div.row', h('span.row-title', 'Library'), UI.toggle(library, (on) => { library = on; }, 'Library').el)
         : null;
-      const error = h('p.form-error', { role: 'alert' });
+      const error = UI.formError();
       const submit = h('button.btn.filled.block', { type: 'submit' }, 'Save');
       const form = h('form.form-stack', { novalidate: true },
         h('div.list', name.row, h('div.row.field.col', h('label', { for: descId }, 'Description', counter), desc), h('div.row', h('span.row-title', 'Map'), mapPick), libRow),
-        error, submit);
+        error.el, submit);
       const details = UI.sheet({ title: 'Details', body: form });
 
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const n = name.input.value.trim(), d = desc.value.trim();
-        if (n.length < 3 || n.length > 32) return void (error.textContent = 'Name needs 3 to 32 characters.');
-        if (d && (d.length < 32 || d.length > 1024)) return void (error.textContent = 'Description needs 32 to 1024 characters, or leave it empty.');
-        if (library && NT.libs.problem(n)) return void (error.textContent = `A library’s name: ${NT.libs.problem(n).toLowerCase()}.`);
-        error.textContent = '';
+        if (n.length < 3 || n.length > 32) return void error.say('Name needs 3 to 32 characters.');
+        if (d && (d.length < 32 || d.length > 1024)) return void error.say('Description needs 32 to 1024 characters, or leave it empty.');
+        if (library && NT.libs.problem(n)) return void error.say(`A library’s name: ${NT.libs.problem(n).toLowerCase()}.`);
+        error.say('');
         submit.disabled = true;
         try {
           if (n !== (script.name || '')) { await API.saveName(id, n); script.name = n; page.setTitle(n); }
@@ -259,7 +259,7 @@
           details.close();
           UI.toast('Saved');
         } catch (err) {
-          error.textContent = 'Couldn’t save. Try again.';
+          error.say('Couldn’t save. Try again.');
           submit.disabled = false;
         }
       });

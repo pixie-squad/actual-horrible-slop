@@ -91,7 +91,7 @@
     syncMap();
 
     // (What was kept for a parameter that is gone, or outside the ends it has now, is not shown or kept on.)
-    const groups = (params) => (params.length ? [h('h3.list-header', 'Parameters'), NT.kit.paramGroups(params, NT.params.fit(values, params), keep)] : []);
+    const groups = (params) => (params.length ? [h('h3.list-header', 'Parameters'), NT.kit.paramGroups(params, NT.params.fit(values, params), keep).el] : []);
     const rest = h('div');
     if (known) rest.append(...groups(known.params));
     else hold(rest, [h('h3.list-header.ph', h('span.ph-bar', { style: { '--w': '6em' } })), h('div.param-groups', [0, 1, 2].map((i) => h('div.list', ph.row({}, i))))]);

@@ -744,8 +744,13 @@
     return h('div.row.param.col', h('div.param-head', h('span.row-title', label), resetBtn, valueEl), s.el);
   }
 
-  function paramGroup(groupId, list, values, onChange) {
+  // One group of them: fill(list) puts its parameters in. A row is kept for as long as
+  // its parameter is as it was, so a list read again leaves what is open, held or typed
+  // into alone, and one that came, went or changed does so in place (UI.reflow).
+  function paramGroup(groupId, values, onChange) {
     const valueOf = (x) => (x.id in values ? values[x.id] : x.default_value);
+    let list = [];
+    let rows = new Map(); // id → { as, el }
     const badge = h('span.badge.accent.param-count', { hidden: true });
     const sync = () => {
       const n = list.filter((p) => valueOf(p) !== p.default_value).length;
@@ -754,35 +759,90 @@
     };
     const head = h('button.row.disclosure', { type: 'button', 'aria-expanded': 'false' },
       h('span.row-title.headline', API.groupLabel(groupId)), badge, icon('chevron-down', 18));
-    const wrap = h('div.collapsible', h('div.collapsible-inner', list.map((p) => paramRow(p, values, () => { sync(); if (onChange) onChange(); }))));
+    const inner = h('div.collapsible-inner');
+    const wrap = h('div.collapsible', inner);
     head.addEventListener('click', () => {
       const next = head.getAttribute('aria-expanded') !== 'true';
       head.setAttribute('aria-expanded', String(next));
       wrap.classList.toggle('is-open', next);
     });
-    sync();
-    return h('div.list', head, wrap);
+    const fill = (next) => {
+      list = next;
+      const now = new Map(list.map((p) => {
+        const as = JSON.stringify(p);
+        const kept = rows.get(p.id);
+        if (kept && kept.as === as) return [p.id, kept];
+        const el = paramRow(p, values, () => { sync(); if (onChange) onChange(); });
+        el.dataset.key = p.id;
+        return [p.id, { as, el }];
+      }));
+      const same = now.size === rows.size && [...now].every(([id, r], i) => inner.children[i] === r.el);
+      rows = now;
+      if (!same) UI.reflow(inner, () => inner.replaceChildren(...[...now.values()].map((r) => r.el)));
+      sync();
+    };
+    const el = h('div.list', head, wrap);
+    el.dataset.key = String(groupId);
+    return { el, fill };
   }
 
   // A script's parameters as its page shows them: a list per group, closed.
   // values: { [id]: value } of those not at their default, changed in place.
+  // → { el, update(params) }: update shows the list as it is now, in place.
   function paramGroups(params, values, onChange) {
-    const groups = new Map();
-    for (const p of params) {
-      if (!groups.has(p.group_id)) groups.set(p.group_id, []);
-      groups.get(p.group_id).push(p);
-    }
-    return h('div.param-groups', [...groups].map(([gid, list]) => paramGroup(gid, list, values, onChange)));
+    const el = h('div.param-groups');
+    const groups = new Map(); // group id → paramGroup
+    const update = (list) => {
+      const by = new Map();
+      for (const p of list) {
+        if (!by.has(p.group_id)) by.set(p.group_id, []);
+        by.get(p.group_id).push(p);
+      }
+      UI.reflow(el, () => {
+        for (const [gid, g] of groups) {
+          if (by.has(gid)) continue;
+          g.el.remove();
+          groups.delete(gid);
+        }
+        let before = null;
+        for (const [gid, own] of by) {
+          let g = groups.get(gid);
+          if (!g) {
+            g = paramGroup(gid, values, onChange);
+            groups.set(gid, g);
+            if (before) before.el.after(g.el);
+            else el.prepend(g.el);
+          }
+          g.fill(own);
+          before = g;
+        }
+      });
+    };
+    update(params);
+    return { el, update };
   }
 
   // A script's own parameters, for its author: each opens its form, and New Parameter
-  // makes one (NT.params). changed(): what shows the script's parameters reads them again.
+  // makes one (NT.params). One sheet: the form is its second step, with Back to the
+  // list. changed(): what shows the script's parameters reads them again.
   function paramsSheet(script, params, changed) {
     let list = NT.params.own(params);
-    const host = h('div');
-    const draw = () => host.replaceChildren(list.length
-      ? h('div.list', list.map((p) => row({ title: p.name, subtitle: NT.params.says(p), chevron: true, onClick: () => paramForm(script, p, list, saved, reread) })))
-      : emptyState('sliders', 'No Parameters Yet', null, null, true));
+    const listEl = h('div.list');
+    // A row for each, and the way to make one as the last row, where a new one will be.
+    const draw = () => {
+      const held = listEl.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      UI.reflow(listEl, () => listEl.replaceChildren(
+        ...list.map((p) => {
+          const r = row({ title: p.name, subtitle: NT.params.says(p), chevron: true, onClick: () => paramForm(sheet, script, p, list, saved, reread) });
+          r.dataset.key = p.id;
+          return r;
+        }),
+        add));
+      // Focus stays on the row that had it, or with that one gone, on what makes another.
+      if (held) (listEl.querySelector(`[data-key="${CSS.escape(held)}"]`) || add).focus({ preventScroll: true });
+    };
+    const add = row({ title: 'New Parameter', accent: true, onClick: () => paramForm(sheet, script, null, list, saved, reread) });
+    add.dataset.key = 'new';
     // One saved is in the list at once; a delete, or one taken back, is read again.
     const saved = (p) => {
       const at = list.findIndex((x) => x.id === p.id);
@@ -798,13 +858,14 @@
       } catch (e) { /* the page says what it could not read */ }
     };
     draw();
-    return UI.sheet({ title: 'Script Parameters', body: h('div.form-stack', host,
-      h('button.btn.tint.block', { type: 'button', onclick: () => paramForm(script, null, list, saved, reread) }, 'New Parameter')) });
+    const sheet = UI.sheet({ title: 'Script Parameters', body: listEl });
+    return sheet;
   }
 
   // One of them: its name, what it is, the value it starts at and, for a number, the
-  // ends it may have. p: null for a new one. list: the script's own, to tell names apart.
-  function paramForm(script, p, list, saved, removed) {
+  // ends it may have, as a step of `sheet`. p: null for a new one. list: the script's
+  // own, to tell names apart.
+  function paramForm(sheet, script, p, list, saved, removed) {
     const f = NT.params.form(p, list);
     const typed = { autocomplete: 'off', inputMode: 'text' };
     const name = UI.field('Name', Object.assign({ value: f.name, placeholder: 'Required', enterKeyHint: 'done' }, typed));
@@ -814,46 +875,51 @@
     const on = UI.toggle(f.on, null, 'On by Default');
     const onRow = h('div.row', h('span.row-title', 'On by Default'), on.el);
     let type = f.type;
-    const error = h('p.form-error', { role: 'alert' });
+    const error = UI.formError();
+    const say = error.say;
+    // What it starts at is one row for a switch and three for a number: the group they
+    // are in changes from the one to the other in place, and what is under it moves with it.
+    const starts = h('div.list', onRow, value.row, min.row, max.row);
     const sync = () => {
       const bool = type === 'bool';
       onRow.hidden = !bool;
       value.row.hidden = min.row.hidden = max.row.hidden = bool;
-      error.textContent = '';
     };
-    const kind = UI.segmented(NT.params.types, type, (v) => { type = v; sync(); });
+    const kind = UI.segmented(NT.params.types, type, (v) => { type = v; say(''); UI.reflow(starts, sync); });
     kind.el.classList.add('seg-inline');
     sync();
     const submit = h('button.btn.filled.block', { type: 'submit' }, 'Save');
-    const del = p ? h('button.btn.danger.block', { type: 'button' }, 'Delete Parameter') : null;
+    // Deleting is a row of its own, last and red, as in a menu (DESIGN §5).
+    const del = p ? h('button.row.danger', { type: 'button' }, 'Delete Parameter') : null;
     const form = h('form.form-stack', { novalidate: true },
       h('div.list', name.row, h('div.row', h('span.row-title', 'Type'), kind.el)),
-      h('div.list', onRow, value.row, min.row, max.row),
-      error, submit, del);
-    const sheet = UI.sheet({ title: p ? 'Parameter' : 'New Parameter', body: form });
+      starts, error.el, submit, del && h('div.list', del));
+    const step = sheet.push({ title: p ? 'Parameter' : 'New Parameter', body: form });
     const inputs = { name: name.input, value: value.input, min: min.input, max: max.input };
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const r = NT.params.read({ name: name.input.value, type, value: value.input.value, on: on.value, min: min.input.value, max: max.input.value }, p, list);
       if (r.error) {
-        error.textContent = r.error;
+        say(r.error);
         return void inputs[r.field].focus({ preventScroll: true });
       }
-      error.textContent = '';
+      say('');
       submit.disabled = true;
       try {
         const made = await NT.params.save(script, p, r.fields);
-        sheet.close();
+        // The list has it by the time the list is back.
         saved(made);
+        step.close();
       } catch (err) {
-        error.textContent = NT.params.trouble(err);
+        say(NT.params.trouble(err));
         submit.disabled = false;
       }
     });
-    // Gone at once, with a moment to take it back (params.js).
-    if (del) del.addEventListener('click', () => { sheet.close(); NT.params.remove(script, p, removed); });
-    return sheet;
+    // Gone at once, with a moment to take it back (params.js): back at the list, its row
+    // goes from it.
+    if (del) del.addEventListener('click', () => { step.close(); NT.params.remove(script, p, removed); });
+    return step;
   }
 
   P.script = function (id) {
@@ -863,7 +929,7 @@
     page.inner.append(body);
     hold(body, ph.detail(!!API.session));
 
-    let script = null, params = [], releases = [], since = null, lib = null;
+    let script = null, params = [], releases = [], since = null, lib = null, groups = null;
     const values = {};
     const valueOf = (p) => (p.id in values ? values[p.id] : p.default_value);
 
@@ -947,10 +1013,12 @@
         kids.push(h('div.callout', icon('warning', 22), h('span', 'Released before the latest scripting API change. It may not work as expected.')));
       }
 
+      groups = null;
       if (params && params.length) {
         // Its author makes and changes the script's own from here.
-        kids.push(sectionHeader('Parameters', owner ? { label: 'Edit', name: 'Edit Parameters', onClick: () => paramsSheet(s, params, () => load().catch((e) => NT.actions.failed('refresh', e))) } : null));
-        kids.push(paramGroups(params, values));
+        kids.push(sectionHeader('Parameters', owner ? { label: 'Edit', name: 'Edit Parameters', onClick: () => paramsSheet(s, params, reread) } : null));
+        groups = paramGroups(params, values);
+        kids.push(groups.el);
       }
 
       if (releases && releases.length) {
@@ -968,6 +1036,22 @@
             r.description ? h('p', r.description) : null)))));
       }
       settle(body, kids);
+    }
+
+    // Its parameters alone, read again while the page stays as it is: the sheet that
+    // changes them is over it, and goes back into the Edit that brought it up, so that
+    // Edit, and whatever group is open, are still the ones that were there.
+    async function reread() {
+      let ps;
+      try {
+        ps = (await API.parameters(id)) || [];
+      } catch (e) {
+        return void NT.actions.failed('refresh', e);
+      }
+      params = ps;
+      NT.params.fit(values, params);
+      if (groups && params.length) groups.update(params);
+      else if (script) render();
     }
 
     async function load() {

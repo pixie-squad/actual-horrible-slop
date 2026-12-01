@@ -581,7 +581,11 @@
     const wide = () => window.matchMedia('(min-width: 820px)').matches;
     const dim = h('div.sheet-dim');
     const closeBtn = h('button.sheet-close.glass.interactive', { type: 'button', 'aria-label': 'Close', onclick: () => close() }, icon('xmark', 16));
-    const header = h('header.sheet-header', h('h2', title), closeBtn);
+    // Back is there from the second step on (push, below). (Its symbol at a size that
+    // lands on whole pixels at 1.5×, as Close's does: it comes in on a layer of its own.)
+    const backBtn = h('button.sheet-close.sheet-back.glass.interactive', { type: 'button', 'aria-label': 'Back', hidden: true, onclick: () => back() }, icon('chevron-left', 20));
+    const titleEl = h('h2', title);
+    const header = h('header.sheet-header', backBtn, titleEl, closeBtn);
     const bodyEl = h('div.sheet-body', body);
     const sheetGlass = h('div.sheet-glass.glass');
     const content = h('div.sheet-content', h('div.sheet-grabber'), header, bodyEl);
@@ -631,6 +635,7 @@
       NT.glass.retune(sheetGlass, own);
     };
     NT.glass.shine(closeBtn);
+    NT.glass.shine(backBtn);
 
     // The control's frame at rest, and the sheet's own, in the layer's coordinates.
     const frameOf = (el, radius) => {
@@ -654,6 +659,7 @@
       panel.classList.remove('is-morphing');
       for (const p of ['left', 'top', 'width', 'height', 'borderRadius']) panel.style[p] = '';
       content.style.width = content.style.height = '';
+      rest = panel.offsetHeight; // (what its top is kept for, below)
     };
     const showing = () => src && src.isConnected && src.getClientRects().length > 0;
     // A copy of the control's own content, held in the middle of the box: what the box
@@ -686,6 +692,24 @@
     };
 
     let closed = false;
+    /*
+      On a wide screen the sheet is in the middle, so one whose height changed would move
+      at both ends, and the control that was pressed for the change would go from under
+      the pointer, and its header, with Back and Close, from where they were. Its top
+      stays where it came up instead and its bottom takes the change, for as far as
+      there is room below; past that it goes up by what is missing.
+    */
+    let rest = 0; // the height it is in the middle for
+    const hold = (y) => { panel.style.translate = y ? `0 ${y.toFixed(2)}px` : ''; };
+    const keep = window.ResizeObserver ? new ResizeObserver(() => {
+      if (closed || panel.classList.contains('is-morphing')) return;
+      const height = panel.offsetHeight;
+      if (!wide()) return void hold(0);
+      if (!rest) return void (rest = height);
+      const room = Math.max(0, (layer.clientHeight - height) / 2 - 24);
+      hold(clamp((height - rest) / 2, -room, room));
+    }) : null;
+    if (keep) keep.observe(panel);
     // The control it came out of is away for as long as the sheet is there.
     if (src && (from || showing())) src.style.visibility = 'hidden';
     if (!reduced()) {
@@ -744,9 +768,120 @@
       dim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
     }
 
+    /*
+      Steps. A task with more than one view is still one sheet: nothing opens a sheet
+      over a sheet for it. The next step comes in from the trailing side as the one
+      before goes to the leading side (the other way round going back), the glass takes
+      the new step's height on the same spring, since its height is what is in it, and
+      Back, at the leading end, is how to go to the step before. A step turned to while
+      another turn is under way starts from where that one ends.
+    */
+    const steps = [{ title, h2: titleEl, body: bodyEl, focus: null }];
+    let turning = null; // ends the turn under way at once
+    function turn(old, step, forward) {
+      if (turning) turning();
+      // Still growing out of its control: it is the sheet from here on.
+      if (panel.classList.contains('is-morphing')) {
+        panel.getAnimations({ subtree: true }).forEach((a) => a.finish());
+        settled();
+        tuned();
+      }
+      const cr = content.getBoundingClientRect();
+      const b0 = old.body.getBoundingClientRect(), t0 = old.h2.getBoundingClientRect(), hr = header.getBoundingClientRect();
+      const first = steps[0] === step;
+      const scrolled = old.body.scrollTop;
+      old.body.replaceWith(step.body);
+      old.h2.replaceWith(step.h2);
+      header.classList.toggle('has-back', !first);
+      backBtn.hidden = first;
+      panel.setAttribute('aria-label', step.title);
+      if (reduced()) return;
+      const b1 = step.body.getBoundingClientRect();
+      // What is left stays where it was, over what comes, until it has gone.
+      old.body.classList.add('sheet-gone');
+      old.h2.classList.add('sheet-gone');
+      old.body.inert = true;
+      Object.assign(old.body.style, { left: b0.left - cr.left + 'px', top: b0.top - cr.top + 'px', width: b0.width + 'px', height: b0.height + 'px' });
+      Object.assign(old.h2.style, { left: t0.left - hr.left + 'px', top: t0.top - hr.top + 'px', width: t0.width + 'px' });
+      content.append(old.body);
+      old.body.scrollTop = scrolled;
+      header.append(old.h2);
+      const sp = NT.liquid.exact(motion.smooth);
+      const timing = { duration: sp.duration, easing: sp.easing };
+      // One after the other, not through each other: they lie on the same glass. (Back at
+      // the first step, its title comes where Back was, once Back has gone.)
+      const coming = { duration: sp.duration * 0.45, delay: sp.duration * 0.14, easing: 'ease-out', fill: 'backwards' };
+      const title = first ? Object.assign({}, coming, { delay: sp.duration * 0.26 }) : coming;
+      const going = { duration: sp.duration * 0.2, easing: 'ease-out', fill: 'forwards' };
+      const by = (px) => (forward ? px : -px);
+      const anims = [
+        step.body.animate([{ translate: `${by(40)}px 0` }, { translate: '0 0' }], timing),
+        step.body.animate([{ opacity: 0 }, { opacity: 1 }], coming),
+        old.body.animate([{ translate: '0 0' }, { translate: `${by(-40)}px 0` }], timing),
+        old.body.animate([{ opacity: 1 }, { opacity: 0 }], going),
+        step.h2.animate([{ translate: `${by(18)}px 0` }, { translate: '0 0' }], timing),
+        step.h2.animate([{ opacity: 0 }, { opacity: 1 }], title),
+        old.h2.animate([{ translate: '0 0' }, { translate: `${by(-18)}px 0` }], timing),
+        old.h2.animate([{ opacity: 1 }, { opacity: 0 }], going),
+      ];
+      // The glass takes the new step's height from the old one's. What is still on the
+      // way is added under the step (or taken off it, and cut by the sheet), not set as
+      // its height: a step whose content changes while it comes (a row leaving the list
+      // one goes back to) is as tall as that content in every frame.
+      if (Math.abs(b1.height - b0.height) > 0.5) anims.push(step.body.animate([{ marginBottom: b0.height - b1.height + 'px' }, { marginBottom: '0px' }], timing));
+      // Back is glass: it comes and goes as glass does, never by fading.
+      let glass = null;
+      if (first) {
+        backBtn.hidden = false;
+        backBtn.inert = true;
+        glass = NT.liquid.materialize(backBtn, false);
+      } else if (steps.length === 2 && forward) glass = NT.liquid.materialize(backBtn, true);
+      let over = false;
+      const end = () => {
+        if (over) return;
+        over = true;
+        turning = null;
+        anims.forEach((a) => a.cancel());
+        if (glass) glass.cancel();
+        for (const n of [old.body, old.h2]) {
+          n.remove();
+          n.classList.remove('sheet-gone');
+          n.style.left = n.style.top = n.style.width = n.style.height = '';
+        }
+        old.body.inert = false;
+        backBtn.inert = false;
+        backBtn.hidden = steps[0] === steps[steps.length - 1];
+      };
+      turning = end;
+      Promise.all(anims.map((a) => a.finished)).then(end, () => {});
+    }
+    // → the step, to take away again: { body, close() }.
+    function push({ title: name, body: inside }) {
+      const old = steps[steps.length - 1];
+      const step = { title: name, h2: h('h2', name), body: h('div.sheet-body', inside), focus: layer.contains(document.activeElement) ? document.activeElement : null };
+      steps.push(step);
+      turn(old, step, true);
+      const field = step.body.querySelector('input, textarea');
+      if (field && window.matchMedia('(hover: hover)').matches) field.focus({ preventScroll: true });
+      else backBtn.focus({ preventScroll: true });
+      return { body: step.body, close: () => { if (steps[steps.length - 1] === step) back(); } };
+    }
+    function back() {
+      if (closed || steps.length < 2) return;
+      const step = steps.pop();
+      turn(step, steps[steps.length - 1], false);
+      // Focus goes back to what brought the step up, or to what is there in its place now
+      // (a row drawn again for the same thing).
+      let to = step.focus;
+      if (to && !to.isConnected && to.dataset.key) to = steps[steps.length - 1].body.querySelector(`[data-key="${CSS.escape(to.dataset.key)}"]`);
+      if (to && to.isConnected) to.focus({ preventScroll: true });
+      else closeBtn.focus({ preventScroll: true });
+    }
+
     function close() {
       if (closed) return;
       closed = true;
+      if (turning) turning();
       document.removeEventListener('keydown', onKey, true);
       const inside = unfocused() || layer.contains(document.activeElement);
       layer.inert = true;
@@ -756,6 +891,8 @@
       const done = () => {
         layer.remove();
         if (src) src.style.visibility = '';
+        // (A control that was away could not take focus until now.)
+        if (inside && unfocused()) refocus(returnFocus);
         if (onClose) onClose();
       };
       if (reduced()) return void done();
@@ -769,7 +906,11 @@
       for (const a of panel.getAnimations()) a.cancel();
       panel.style.transform = '';
       content.getAnimations().forEach((a) => a.cancel());
-      content.animate([{ opacity: 1 }, { opacity: 0 }], { duration: sp.duration * 0.4, easing: 'ease-in', fill: 'forwards' });
+      // Going back into its control the box is small within a few frames, and what is in
+      // it is held at its own size and cut by the box: it has gone before it is cut.
+      content.animate([{ opacity: 1 }, { opacity: 0 }], showing()
+        ? { duration: 90, easing: 'ease-out', fill: 'forwards' }
+        : { duration: sp.duration * 0.4, easing: 'ease-in', fill: 'forwards' });
       dim.animate([{ opacity: getComputedStyle(dim).opacity }, { opacity: 0 }], { duration: sp.duration, fill: 'forwards' });
       let a;
       if (showing()) {
@@ -777,6 +918,7 @@
         // is the control and the swap shows nothing.
         const end = frameOf(src);
         src.style.visibility = 'hidden';
+        hold(0);
         morphing(cur, size);
         a = panel.animate([css(cur), css(end)], timing);
         content.animate([Object.assign(pin(cur, size), { clipPath: clipOf(cur, size) }), Object.assign(pin(end, size), { clipPath: clipOf(end, size) })], timing);
@@ -792,7 +934,13 @@
         if (srcOpts) {
           NT.glass.lensFrom(sheetGlass, src, true);
           NT.glass.animate(sheetGlass, [{ k: was.k, t: was.t }, { k: 1, t: 0 }], timing);
-        } else NT.glass.animate(sheetGlass, [{ k: was.k }, { k: 0 }], timing);
+        } else {
+          // Into something that is not glass. A spring is nearly there long before it
+          // rests, so glass that went by the spring would be gone while it is still on
+          // its way. It goes by the clock instead: it is a drop on the control by the
+          // time it is nothing, and the control's own words are in it as it goes.
+          NT.glass.animate(sheetGlass, [{ k: was.k }, { k: 0 }], { duration: sp.duration * 0.7, easing: 'ease-in', fill: 'forwards' });
+        }
       } else if (wide()) {
         a = panel.animate([{ scale: '1' }, { scale: '0.92' }], timing);
         NT.glass.animate(sheetGlass, [{ k: was.k }, { k: 0 }], timing);
@@ -804,7 +952,10 @@
 
     function onKey(e) {
       if (activePop) return; // a menu opened from the sheet handles its own keys
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      // A sheet under another takes no keys: Escape closes the one on top, not both.
+      if (layer.inert) return;
+      // Escape takes back one thing: a step, or with none to go back to, the sheet.
+      if (e.key === 'Escape') { e.preventDefault(); if (steps.length > 1) back(); else close(); }
       else keepFocus(e, panel);
     }
     document.addEventListener('keydown', onKey, true);
@@ -841,7 +992,80 @@
     if (focusTarget && window.matchMedia('(hover: hover)').matches) setTimeout(() => focusTarget.focus({ preventScroll: true }), 60);
     else closeBtn.focus({ preventScroll: true });
 
-    return { close, panel, body: bodyEl };
+    return { close, panel, body: bodyEl, push };
+  };
+
+  /* ---------- Content that changes in place ----------
+     What is in a box changes (a row comes, goes, or gives way to others): the box takes
+     its new height on a spring, what stays goes to where it now belongs, what has left
+     fades where it was, and what has come fades in where it is. The height is real
+     layout, so whatever the box is in (a list, a sheet's glass) follows it in every
+     frame. Children are told apart by data-key where they have one, else by being the
+     same element. A change made while the last is still under way goes on from what is
+     drawn at that moment.
+
+       UI.reflow(box, change)    change(): makes it (rows hidden, shown or replaced) */
+
+  const flows = new WeakMap(); // box → what ends its change at once
+  UI.reflow = function (box, change) {
+    const shown = () => [...box.children].filter((n) => !n.hidden && !n.classList.contains('reflow-gone'));
+    const b0 = box.getBoundingClientRect();
+    // (Read before the last change is ended: mid-way, this is where things are drawn.)
+    const drawn = reduced() || !b0.height ? null : shown().map((n) => {
+      const r = n.getBoundingClientRect();
+      return { n, key: n.dataset.key || null, left: r.left - b0.left, top: r.top - b0.top, width: r.width, height: r.height, opacity: Number(getComputedStyle(n).opacity), sep: getComputedStyle(n, '::before').content !== 'none' };
+    });
+    const last = flows.get(box);
+    if (last) last();
+    change();
+    if (!drawn || !box.isConnected) return;
+    const b1 = box.getBoundingClientRect();
+    const sp = NT.liquid.exact(motion.smooth);
+    const timing = { duration: sp.duration, easing: sp.easing };
+    const anims = [];
+    const gone = new Set(drawn);
+    for (const n of shown()) {
+      const was = drawn.find((d) => d.n === n || (d.key && d.key === n.dataset.key));
+      if (was) {
+        gone.delete(was);
+        const dy = was.top - (n.getBoundingClientRect().top - b1.top);
+        if (Math.abs(dy) > 0.5) anims.push(n.animate([{ translate: `0 ${dy.toFixed(2)}px` }, { translate: '0 0' }], timing));
+        if (was.opacity < 0.99) anims.push(n.animate([{ opacity: was.opacity }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }));
+      } else {
+        // (Once what was in its place is out of it: a row that comes in above others.)
+        anims.push(n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 110, easing: 'ease-out', fill: 'backwards' }));
+      }
+    }
+    let ghosts = null;
+    if (gone.size) {
+      ghosts = h('div.reflow-gone', { 'aria-hidden': 'true' });
+      ghosts.inert = true;
+      for (const d of gone) {
+        const g = d.n.cloneNode(true);
+        g.hidden = false;
+        g.removeAttribute('data-key');
+        for (const n of [g, ...g.querySelectorAll('[id], [for]')]) { n.removeAttribute('id'); n.removeAttribute('for'); }
+        g.classList.toggle('sep', d.sep);
+        g.style.cssText += `;position:absolute;left:${d.left}px;top:${d.top}px;width:${d.width}px;height:${d.height}px;margin:0;opacity:${d.opacity}`;
+        ghosts.append(g);
+      }
+      box.append(ghosts);
+      anims.push(ghosts.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'ease-out', fill: 'forwards' }));
+    }
+    if (Math.abs(b1.height - b0.height) > 0.5) anims.push(box.animate([{ height: b0.height + 'px' }, { height: b1.height + 'px' }], timing));
+    if (!anims.length) return;
+    box.classList.add('is-reflowing');
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      if (flows.get(box) === end) flows.delete(box);
+      anims.forEach((a) => a.cancel());
+      if (ghosts) ghosts.remove();
+      box.classList.remove('is-reflowing');
+    };
+    flows.set(box, end);
+    Promise.all(anims.map((a) => a.finished)).then(end, () => {});
   };
 
   /* ---------- Switch ---------- */
@@ -1146,6 +1370,21 @@
     return { row: h('div.row.field', h('label', { for: id }, label), input), input };
   };
 
+  // What a form says is wrong: it opens under the fields it is about and closes again,
+  // in place, and what is under it moves with it. say(''): nothing is wrong.
+  UI.formError = function () {
+    const words = h('p.form-error', { role: 'alert' });
+    const el = h('div.collapsible.form-note', h('div.collapsible-inner', words));
+    return {
+      el,
+      say(text) {
+        // (Closing, it keeps its words until it has closed.)
+        if (text) words.textContent = text;
+        el.classList.toggle('is-open', !!text);
+      },
+    };
+  };
+
   /* ---------- Sign in / create account ---------- */
 
   UI.authSheet = function (initial = 'login') {
@@ -1154,18 +1393,20 @@
     const name = UI.field('Display Name', { autocomplete: 'name', placeholder: 'Required', enterKeyHint: 'next' });
     const username = UI.field('Username', { autocomplete: 'username', placeholder: 'Required', enterKeyHint: 'next' });
     const password = UI.field('Password', { type: 'password', autocomplete: 'current-password', placeholder: 'Required', enterKeyHint: 'done' });
-    const error = h('p.form-error', { role: 'alert' });
+    const error = UI.formError();
     const submit = h('button.btn.filled.block', { type: 'submit' }, 'Log In');
-    const seg = UI.segmented([{ value: 'login', label: 'Log In' }, { value: 'register', label: 'Create Account' }], mode, (v) => { mode = v; sync(); });
+    const seg = UI.segmented([{ value: 'login', label: 'Log In' }, { value: 'register', label: 'Create Account' }], mode, (v) => { mode = v; UI.reflow(fields, sync); });
+    // (A new account's name comes into the fields, and goes from them, in place.)
+    const fields = h('div.list', name.row, username.row, password.row);
     // Off until asked for, and only where the server can keep someone signed in.
     const remember = api.canKeep ? UI.toggle(false, null, 'Remember Me') : null;
     // The sample data is a quiet way past the form, not a second way to sign in.
     const looking = api.mode === 'demo' && !!api.session;
     const form = h('form.form-stack', { novalidate: true },
       seg.el,
-      h('div.list', name.row, username.row, password.row),
+      fields,
       remember && h('div.list', h('div.row', h('span.row-title', 'Remember Me'), remember.el)),
-      error,
+      error.el,
       submit,
       looking ? null : h('button.text-btn', { type: 'button', onclick: lookAround }, 'Just look around'));
 
@@ -1173,7 +1414,7 @@
       name.row.hidden = mode !== 'register';
       submit.textContent = mode === 'register' ? 'Create Account' : 'Log In';
       password.input.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-      error.textContent = '';
+      error.say('');
     }
     sync();
 
@@ -1188,11 +1429,11 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const u = username.input.value.trim(), p = password.input.value, n = name.input.value.trim();
-      if (mode === 'register' && n.length < 3) return void (error.textContent = 'Display name needs at least 3 characters.');
-      if (u.length < (mode === 'register' ? 3 : 1)) return void (error.textContent = mode === 'register' ? 'Username needs at least 3 characters.' : 'Enter your username.');
-      if (!p) return void (error.textContent = 'Enter your password.');
-      if (mode === 'register' && p.length < 8) return void (error.textContent = 'Password needs at least 8 characters.');
-      error.textContent = '';
+      if (mode === 'register' && n.length < 3) return void error.say('Display name needs at least 3 characters.');
+      if (u.length < (mode === 'register' ? 3 : 1)) return void error.say(mode === 'register' ? 'Username needs at least 3 characters.' : 'Enter your username.');
+      if (!p) return void error.say('Enter your password.');
+      if (mode === 'register' && p.length < 8) return void error.say('Password needs at least 8 characters.');
+      error.say('');
       submit.disabled = true;
       try {
         const keep = !!remember && remember.value;
@@ -1202,10 +1443,10 @@
         NT.nav.reset();
         UI.toast('Signed in as ' + (api.session.name || api.session.username), { icon: 'person' });
       } catch (err) {
-        if (err.message === 'live-unavailable') error.textContent = 'Start the app with “node server.js” to sign in.';
-        else if (err.status === 401) error.textContent = 'Wrong username or password.';
-        else if (err.status === 409) error.textContent = 'That username is taken.';
-        else error.textContent = NT.api.unreachable(err) ? 'Upstream is unreachable.' : 'Could not sign in. Try again.';
+        if (err.message === 'live-unavailable') error.say('Start the app with “node server.js” to sign in.');
+        else if (err.status === 401) error.say('Wrong username or password.');
+        else if (err.status === 409) error.say('That username is taken.');
+        else error.say(NT.api.unreachable(err) ? 'Upstream is unreachable.' : 'Could not sign in. Try again.');
       } finally {
         submit.disabled = false;
       }
@@ -1222,17 +1463,17 @@
     const oldPw = UI.field('Current', { type: 'password', autocomplete: 'current-password', placeholder: 'Required' });
     const newPw = UI.field('New', { type: 'password', autocomplete: 'new-password', placeholder: '8 or more characters' });
     const confirmPw = UI.field('Confirm', { type: 'password', autocomplete: 'new-password', placeholder: 'Repeat' });
-    const error = h('p.form-error', { role: 'alert' });
+    const error = UI.formError();
     const submit = h('button.btn.filled.block', { type: 'submit' }, 'Save');
     oldPw.row.hidden = !hasPassword;
-    const form = h('form.form-stack', { novalidate: true }, h('div.list', oldPw.row, newPw.row, confirmPw.row), error, submit);
+    const form = h('form.form-stack', { novalidate: true }, h('div.list', oldPw.row, newPw.row, confirmPw.row), error.el, submit);
     const sheet = UI.sheet({ title: hasPassword ? 'Change Password' : 'Set Password', body: form });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (hasPassword && !oldPw.input.value) return void (error.textContent = 'Enter your current password.');
-      if (newPw.input.value.length < 8) return void (error.textContent = 'New password needs at least 8 characters.');
-      if (newPw.input.value !== confirmPw.input.value) return void (error.textContent = 'The new passwords do not match.');
-      error.textContent = '';
+      if (hasPassword && !oldPw.input.value) return void error.say('Enter your current password.');
+      if (newPw.input.value.length < 8) return void error.say('New password needs at least 8 characters.');
+      if (newPw.input.value !== confirmPw.input.value) return void error.say('The new passwords do not match.');
+      error.say('');
       submit.disabled = true;
       try {
         await api.changePassword(oldPw.input.value, newPw.input.value);
@@ -1240,7 +1481,7 @@
         NT.bus.emit('session');
         UI.toast('Password changed');
       } catch (err) {
-        error.textContent = err.status === 401 ? 'Current password is incorrect.' : NT.api.unreachable(err) ? 'Upstream is unreachable.' : 'Could not change the password. Try again.';
+        error.say(err.status === 401 ? 'Current password is incorrect.' : NT.api.unreachable(err) ? 'Upstream is unreachable.' : 'Could not change the password. Try again.');
         submit.disabled = false;
       }
     });
