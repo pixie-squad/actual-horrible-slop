@@ -177,7 +177,7 @@
     // Gone at once, with a moment to take it back (params.js).
     const remove = (p) => NT.params.remove(script, p, reread);
     const list = W.list([
-      { label: 'Name', width: 'minmax(90px, 1fr)', cell: (p) => p.name },
+      { label: 'Name', width: 'minmax(90px, 1fr)', cell: (p) => API.paramLabel(p) },
       { label: 'Type', width: 'minmax(130px, 1.5fr)', cell: (p) => NT.params.says(p) },
     ], { label: 'Parameters', onOpen: edit, onPick: () => sync(), keys: { Delete: remove } });
     list.el.classList.add('fill');
@@ -663,6 +663,7 @@
     async function startBattle() {
       if (!script) return;
       if (!API.session) return void signIn();
+      if (!API.playable(params)) return void UI.toast('The script’s parameters are too large', { warn: true });
       battle.disabled = true;
       try {
         const res = await API.share(script.script_id);

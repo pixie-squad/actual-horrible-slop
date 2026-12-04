@@ -142,6 +142,29 @@
     const min = p.min_value == null ? -I32 - 1 : p.min_value, max = p.max_value == null ? I32 : p.max_value;
     return Math.min(Math.max(n, min), Math.max(min, max));
   }
+  // What a room is asked for may be ROOM bytes: the test runner reads no more of a
+  // request (ext/tests.js), and that is the one end there is to a script's own
+  // parameters, however many they are and whatever they are called. The service sets
+  // none: a script can come with names a megabyte long. REST of it is left for what
+  // is not the script's own (its address, the battle's parameters).
+  const ROOM = 16384, REST = 1024;
+  // Whether a room can be asked for with these, whatever values they are given.
+  function playable(params) {
+    let left = ROOM - REST - 2;
+    for (const p of params || []) {
+      if (!p || !p.script_id || typeof p.name !== 'string') continue;
+      // As a room link carries one at its longest: "name":-2147483648,
+      left -= p.name.length > left ? p.name.length : new TextEncoder().encode(JSON.stringify(p.name)).length + 13;
+      if (left < 0) return false;
+    }
+    return true;
+  }
+  // A name as it is shown: a long one by how it starts.
+  const LABEL = 128;
+  function shown(name) {
+    if (typeof name !== 'string' || name.length <= LABEL) return name;
+    return name.slice(0, LABEL).replace(/[\uD800-\uDBFF]$/, '') + '…';
+  }
   // What the service takes of a parameter's fields: { name, type, default_value,
   // min_value, max_value }, those of them that are given.
   function fieldsOf(o) {
@@ -739,28 +762,32 @@
     });
   }
 
+  // Bytes as one number in base 62, a "0" before it for each zero byte they start with.
+  // The number is halved by powers of 62 down to pieces a double holds, not divided a
+  // digit at a time for every byte: that took a second for the most a room is asked for.
   function base62(bytes) {
     const A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-    const digits = [0];
-    for (const byte of bytes) {
-      let carry = byte;
-      for (let j = 0; j < digits.length; j++) {
-        carry += digits[j] << 8;
-        digits[j] = carry % 62;
-        carry = (carry / 62) | 0;
-      }
-      while (carry) {
-        digits.push(carry % 62);
-        carry = (carry / 62) | 0;
-      }
-    }
-    let out = '';
-    for (const byte of bytes) {
-      if (byte !== 0) break;
-      out += A[0];
-    }
-    for (let i = digits.length - 1; i >= 0; i--) out += A[digits[i]];
-    return out;
+    const PIECE = 8; // digits: 62^8 < 2^53
+    let zeros = 0;
+    while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+    const n = BigInt('0x' + (hex || '0'));
+    // powers[i] is 62^(PIECE·2^i); the last is more than n.
+    const powers = [BigInt(62) ** BigInt(PIECE)];
+    while (powers[powers.length - 1] <= n) powers.push(powers[powers.length - 1] * powers[powers.length - 1]);
+    const piece = (v, whole) => {
+      let s = '';
+      for (let x = Number(v); x > 0; x = Math.floor(x / 62)) s = A[x % 62] + s;
+      return whole ? s.padStart(PIECE, A[0]) : s || A[0];
+    };
+    // v is under powers[i + 1]. whole: with every digit of that width, zeros too.
+    const digits = (v, i, whole) => {
+      if (i < 0) return piece(v, whole);
+      if (!whole && v < powers[i]) return digits(v, i - 1, false);
+      return digits(v / powers[i], i - 1, whole) + digits(v % powers[i], i - 1, true);
+    };
+    return A[0].repeat(zeros) + digits(n, powers.length - 2, false);
   }
 
   /* ---------- Demo backend ---------- */
@@ -918,7 +945,7 @@
     // A battle parameter is called by what it does; a script's own, by the name its
     // author gave it.
     paramLabel(p) {
-      return (!p.script_id && PARAM_LABELS[p.name]) || p.name || p.id;
+      return (!p.script_id && PARAM_LABELS[p.name]) || shown(p.name) || p.id;
     },
     // A script's own parameters are in no group of the service's: they are the script's.
     groupLabel(id) {
@@ -1328,6 +1355,9 @@
     },
     // A value as its parameter allows it: a whole number within its ends, 0 or 1 for a switch.
     within,
+    // Whether a room can be asked for with a script's parameters: its own are no more
+    // than a request for one may be. A battle is started, and a test run, only then.
+    playable,
     // The battle parameters as a room link carries them (bp): in the game client's
     // order, each less its offset. valueOf(parameter) → its value, as chosen on a page.
     battleParams(valueOf) {
@@ -1350,7 +1380,9 @@
     },
     // Build the room link the game client opens to start a friendly battle.
     //   params: the script's parameters (parameters()); valueOf(parameter) → its value
+    // → null for parameters no room can be asked for with (playable).
     battleLink(script, token, params, valueOf) {
+      if (!playable(params)) return null;
       const payload = {
         realm: 'experiment:scripts',
         script: `${UPSTREAM_API}/scripts/${script.script_id}/content?token=${encodeURIComponent(token)}`,

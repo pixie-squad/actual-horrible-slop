@@ -135,6 +135,7 @@
     'debug-failed': 'The DEBUG build failed',
     'debug-too-large': 'The DEBUG build is over 1,000,000 characters',
     'debug-unsaved': 'Couldn’t upload the DEBUG build',
+    'too-large': 'The script’s parameters are too large',
   };
 
   class Run {
@@ -393,6 +394,8 @@
     }
     if (share.type !== 'success') return fail('no-connect');
     if (run.stopped) return run.finish('cancelled', 'cancelled');
+    // More of them than a request may be is not sent to be refused.
+    if (!API.playable(params)) return fail('too-large');
 
     // The client has to be able to leave the battle when its time is up (the battle's
     // own allowSelfKill, not a parameter of the script's that happens to be called so).

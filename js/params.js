@@ -23,7 +23,9 @@
     NT.params.read(form, p, params)
                                    → { fields } as the service takes them, or
                                    { field, error }: which of name, value, min and max
-                                   is wrong, and why, in words
+                                   is wrong, and why, in words. One that would leave
+                                   the script with more than a room can be asked for
+                                   (api.playable) is not made here
     NT.params.save(script, p, fields)
                                    → Promise of the parameter, made (p null) or changed
     NT.params.trouble(err)         what a form says when that did not go through
@@ -106,6 +108,9 @@
       const bad = (field, error) => ({ field, error });
       const name = String(form.name || '').trim();
       if (!name) return bad('name', 'Enter a name.');
+      // A name that takes the script past what a room can be asked for: nothing would play it.
+      const others = own(params).filter((x) => !p || x.id !== p.id);
+      if (!(p && p.name === name) && API.playable(others) && !API.playable(others.concat({ script_id: true, name }))) return bad('name', 'That makes the script’s parameters too large.');
       // The game is given them by name: two of one name would be one.
       if (own(params).some((x) => (!p || x.id !== p.id) && x.name === name)) return bad('name', 'Another parameter has that name.');
       if (form.type === 'bool') return { fields: { name, type: 'bool', default_value: form.on ? 1 : 0, min_value: 0, max_value: 1 } };

@@ -114,17 +114,16 @@ function owned(id, who) {
 const whole = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
 // A script's own parameters as a room link carries them: each a whole number or a
-// switch, by its name. The room's name has to hold them all.
-const SP = { most: 64, name: 128 };
+// switch, by its name. However many, and whatever they are called: what ends them is
+// how much of a request is read (REQUEST), as for the runner itself.
+const REQUEST = 16384;
 function scriptParams(sp) {
   if (sp === undefined || sp === null) return {};
   if (typeof sp !== 'object' || Array.isArray(sp)) return null;
-  const names = Object.keys(sp);
-  if (names.length > SP.most) return null;
   const out = {};
-  for (const name of names) {
+  for (const name of Object.keys(sp)) {
     const v = sp[name];
-    if (!name || name.length > SP.name || name === '__proto__') return null;
+    if (!name || name === '__proto__') return null;
     if (typeof v !== 'boolean' && !whole(v, -2147483648, 2147483647)) return null;
     out[name] = v;
   }
@@ -134,7 +133,7 @@ function scriptParams(sp) {
 async function start(req, res) {
   const who = await user(req);
   core.requireRate('tests', req, 12, 60000);
-  const body = await core.readJson(req, 16384);
+  const body = await core.readJson(req, REQUEST);
   if (typeof body.script_id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(body.script_id)) throw new core.HttpError(400, 'bad-script');
   if (typeof body.token !== 'string' || !body.token || body.token.length > 400 || /\s/.test(body.token)) throw new core.HttpError(400, 'bad-token');
   if (!Array.isArray(body.bp) || body.bp.length !== 32 || !body.bp.every((v) => whole(v, -100000, 100000))) throw new core.HttpError(400, 'bad-parameters');

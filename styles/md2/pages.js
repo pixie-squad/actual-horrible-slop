@@ -543,7 +543,7 @@
     let list = NT.params.own(params);
     const host = h('div.m-settings');
     const draw = () => host.replaceChildren(list.length
-      ? M.list(list.map((p) => M.item({ headline: p.name, supporting: NT.params.says(p), chevron: true, onClick: () => paramForm(script, p, list, saved, reread) })))
+      ? M.list(list.map((p) => M.item({ headline: API.paramLabel(p), supporting: NT.params.says(p), chevron: true, onClick: () => paramForm(script, p, list, saved, reread) })))
       : empty('tune', 'No Parameters Yet'));
     // One saved is in the list at once; a delete, or one taken back, is read again.
     const saved = (p) => {
@@ -651,6 +651,7 @@
     async function startBattle() {
       if (!script) return;
       if (!API.session) return void signIn();
+      if (!API.playable(params)) return void UI.toast('The script’s parameters are too large', { warn: true });
       battle.disabled = true;
       try {
         const res = await API.share(script.script_id);

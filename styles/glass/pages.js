@@ -833,7 +833,7 @@
       const held = listEl.contains(document.activeElement) ? document.activeElement.dataset.key : null;
       UI.reflow(listEl, () => listEl.replaceChildren(
         ...list.map((p) => {
-          const r = row({ title: p.name, subtitle: NT.params.says(p), chevron: true, onClick: () => paramForm(sheet, script, p, list, saved, reread) });
+          const r = row({ title: API.paramLabel(p), subtitle: NT.params.says(p), chevron: true, onClick: () => paramForm(sheet, script, p, list, saved, reread) });
           r.dataset.key = p.id;
           return r;
         }),
@@ -948,6 +948,7 @@
     async function startBattle() {
       if (!script) return;
       if (!API.session) return void signIn();
+      if (!API.playable(params)) return void UI.toast('The script’s parameters are too large', { warn: true });
       battle.disabled = true;
       try {
         const res = await API.share(script.script_id);
