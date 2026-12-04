@@ -9,7 +9,8 @@
   - darklua    bundler and minifier       (ext/bundle.js)
   - stylua     formatter                  (ext/format.js)
   - defs       Luau definitions of the game's scripting API, from
-               github.com/nulls-mods-community/scripting-docs
+               github.com/nulls-mods-community/scripting-docs; a running server then
+               keeps them as new as that repository (ext/defs.js)
   - web        luau-lsp built for the browser, which a worker of the page runs
                (js/lsp-worker.js); built by tools/luau-lsp-web/build.js, served by ext/lsp.js
 
@@ -69,14 +70,18 @@ const TOOLS = {
 };
 
 // Loaded in this order: globals.d.luau refers to types declared in types.d.luau.
+// The commit pinned here is the one a server starts from. The documentation moves more
+// often than this file does, so a running server follows it by itself (ext/defs.js).
 const DEFS = {
-  commit: '0a901cf87ea5249654e88090a867bbdaa6e5ac8b',
-  base: 'https://raw.githubusercontent.com/nulls-mods-community/scripting-docs/0a901cf87ea5249654e88090a867bbdaa6e5ac8b/',
+  repo: 'nulls-mods-community/scripting-docs',
+  commit: '287e795ec77d39676e889de18eb2ca748006416b',
   files: [
-    ['types.d.luau', '17dc53974c7761229b90f190b3a3e708cd0261942f173e381448b77c5fcbb76e'],
-    ['globals.d.luau', '6ed8b7161742b6d7523ae0d80c2581bebf15fe04a6de9a7831ab863c2340918e'],
+    ['types.d.luau', '1de5010b8343a2cce9e8cb6d37fd470951770b764206ac1675209eb49dec32c2'],
+    ['globals.d.luau', '38b81dfadfd114e7fd1baf5190ab2721e11c85e35c33e3837dc93b15b9956c9e'],
   ],
 };
+// Where a definition file of some commit is.
+const defsUrl = (commit, file) => `https://raw.githubusercontent.com/${DEFS.repo}/${commit}/${file}`;
 
 // luau-lsp as a WebAssembly module and the script that loads it: the same version as
 // the binary above, built from the same source (tools/luau-lsp-web/build.js says how)
@@ -189,7 +194,7 @@ async function fetchDefs(force) {
   if (!force && defs() && have === DEFS.commit) return `defs ${DEFS.commit.slice(0, 7)} (already there)`;
   fs.mkdirSync(dir, { recursive: true });
   for (const [file, hash] of DEFS.files) {
-    fs.writeFileSync(path.join(dir, file), await download(DEFS.base + file, hash));
+    fs.writeFileSync(path.join(dir, file), await download(defsUrl(DEFS.commit, file), hash));
   }
   fs.writeFileSync(stamp, DEFS.commit + '\n');
   return `defs ${DEFS.commit.slice(0, 7)}`;
@@ -221,7 +226,7 @@ async function fetchAll(force) {
   return !failed;
 }
 
-module.exports = { TOOLS_DIR, bin, defs, web, version, fetchAll };
+module.exports = { TOOLS_DIR, DEFS, defsUrl, bin, defs, web, version, fetchAll };
 
 if (require.main === module) {
   console.log(`Tools → ${TOOLS_DIR}`);

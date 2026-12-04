@@ -12,7 +12,9 @@
   - Mounts the backend extensions in ./ext under /x/* (see ext/index.js): the
     bundler, the language server, test runs, which a runner elsewhere carries
     out (ext/tests.js: NT_RUNNER_URL, NT_RUNNER_TOKEN, NT_RUNNER_CA), and Remember
-    Me (ext/keep.js: NT_KEEP_KEY). NT_EXT=off runs without them.
+    Me (ext/keep.js: NT_KEEP_KEY). NT_EXT=off runs without them. The language
+    server's definitions of the game's API follow its documentation while the
+    server runs (ext/defs.js: NT_DEFS_EVERY, minutes between looks; 0 for never).
   - Keeps nothing. No request or answer is written down, and there is no data
     folder: what the app stores is in the upstream's scripts or in the browser.
 */

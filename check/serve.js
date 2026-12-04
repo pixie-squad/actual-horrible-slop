@@ -65,7 +65,9 @@ function start({ root = HERE, port, upstream, env = {}, quiet = true }) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['server.js'], {
       cwd: root,
-      env: Object.assign({}, process.env, { PORT: String(port), HOST: '127.0.0.1', NT_UPSTREAM: upstream, NT_TOOLS: tools() }, env),
+      // NT_DEFS_EVERY=0: a check sees the definitions that are installed, whatever the
+      // documentation has become since (ext/defs.js).
+      env: Object.assign({}, process.env, { PORT: String(port), HOST: '127.0.0.1', NT_UPSTREAM: upstream, NT_TOOLS: tools(), NT_DEFS_EVERY: '0' }, env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';

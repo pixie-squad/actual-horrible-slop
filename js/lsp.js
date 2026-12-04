@@ -26,6 +26,10 @@
   left out. The libraries the project uses (libs.js) are sent with $/nt/libs, so a
   require of one is known and typed, and a definition in one opens it, read-only.
 
+  The definitions of the game's API are the server's to keep current. This page asks
+  every ten minutes whether they are still the ones it has, and when they are not its
+  sessions start again on the new ones.
+
   All of it is optional. With no server, a refused session or a dropped connection the
   editor works as it does without one; the client comes back by itself, waiting longer
   after each failure, and sends the whole project again when it does.
@@ -49,6 +53,15 @@
   const web = () => !!info().web && webFailed < 2 && typeof Worker === 'function' && typeof WebAssembly === 'object';
   const remote = () => !!info().available && NT.api.mode === 'live' && typeof WebSocket === 'function';
 
+  // The definition files there are, and the tag of their text: as the page was told at
+  // start-up, then as the server last said. The server follows the game's documentation
+  // (ext/defs.js), so they change under an open page.
+  let latest = null;
+  const api = () => latest || info();
+  const defUrl = (name) => NT.ext.url('/lsp/defs/' + name) + (api().defsTag ? '?v=' + encodeURIComponent(api().defsTag) : '');
+  const RECHECK = 10 * 60000;
+  let rechecked = Date.now(), rechecking = false;
+
   const isLuau = (path) => /\.luau?$/i.test(path);
   const bytes = (text) => new TextEncoder().encode(text).length;
 
@@ -59,15 +72,37 @@
 
   function definitionText(name) {
     if (!defs.has(name)) {
-      const text = fetch(NT.ext.url('/lsp/defs/' + name), { credentials: 'include' }).then((res) => {
+      const text = fetch(defUrl(name), { credentials: 'include' }).then((res) => {
         if (!res.ok) throw new Error('definitions unavailable');
         return res.text();
       });
-      text.catch(() => defs.delete(name));
+      text.catch(() => { if (defs.get(name) === text) defs.delete(name); });
       defs.set(name, text);
     }
     return defs.get(name);
   }
+
+  // Are the definitions still the ones this page has? Asked now and then while an editor
+  // is on screen. When they are not, every session starts again on the new ones, which
+  // sends it the project as any new start does, and a definition file the editor has
+  // open gets its new text.
+  async function recheck() {
+    if (rechecking || !sessions.size || !info().defsTag || document.hidden || Date.now() - rechecked < RECHECK) return;
+    rechecking = true;
+    rechecked = Date.now();
+    try {
+      const res = await fetch(NT.ext.url('/lsp/defs'), { credentials: 'include', cache: 'no-store' });
+      const now = res.ok ? await res.json() : null;
+      if (now && typeof now.defsTag === 'string' && now.defsTag && Array.isArray(now.definitions) && now.defsTag !== api().defsTag) {
+        latest = { defsTag: now.defsTag, definitions: now.definitions.map(String) };
+        defs.clear();
+        for (const s of sessions.values()) s.renew();
+      }
+    } catch (e) { /* asked again at the next turn */ }
+    rechecking = false;
+  }
+  setInterval(recheck, 60000);
+  document.addEventListener('visibilitychange', recheck);
 
   function attach(space) {
     const monaco = space.monaco;
@@ -137,7 +172,7 @@
       }
       if (uri.startsWith(ROOT)) return space.model(decodeURIComponent(uri.slice(ROOT.length))) || null;
       const name = uri.startsWith(DEFS) ? uri.slice(DEFS.length) : '';
-      if (!(info().definitions || []).includes(name)) return null;
+      if (!(api().definitions || []).includes(name)) return null;
       try { return space.doc(name, await definitionText(name)); } catch (e) { return null; }
     }
 
@@ -388,7 +423,7 @@
         nt: 'start',
         loader: info().web.loader,
         wasm: info().web.wasm,
-        defs: (info().definitions || []).map((name) => ({ name, url: NT.ext.url('/lsp/defs/' + name) })),
+        defs: (api().definitions || []).map((name) => ({ name, url: defUrl(name) })),
       });
       return l;
     }
@@ -525,6 +560,11 @@
     sessions.set(key, {
       get ready() { return ready; },
       space, request, uriOf, modelOf, wake, back, out,
+      // The definitions changed: the link ends and the next one loads the new ones.
+      renew() {
+        for (const name of api().definitions) definitionText(name).then((text) => space.redoc(name, text), () => {});
+        if (link) link.close();
+      },
     });
     connect();
 

@@ -532,8 +532,8 @@
      input; their keys work anywhere on the page while it is on screen.
        focus() dispose()
 
-     With Monaco there is also `monaco`, `editor`, model(p), pathOf(model) and
-     doc(name, text) for the language server (lsp.js). */
+     With Monaco there is also `monaco`, `editor`, model(p), pathOf(model),
+     doc(name, text) and redoc(name, text) for the language server (lsp.js). */
 
   const ENTRY = 'main.luau';
 
@@ -905,6 +905,11 @@
       doc(name, text) {
         if (!docs.has(name)) docs.set(name, monaco.editor.createModel(text, 'luau', address('defs', name)));
         return docs.get(name);
+      },
+      // A document made before, given the text it has now (a definition file's changes).
+      redoc(name, text) {
+        const model = docs.get(name);
+        if (model && model.getValue() !== text) model.setValue(text);
       },
       back() {
         show(models.get(models.has(last) ? last : ENTRY));

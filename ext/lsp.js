@@ -2,9 +2,17 @@
   Language server: luau-lsp for the game's scripting API, behind a WebSocket.
 
     WS  /x/lsp              one connection = one luau-lsp process = one private workspace
-    GET /x/lsp/defs/<name>  a definition file, read-only (text/plain)
+    GET /x/lsp/defs         which definitions there are now: { definitions, defsTag, commit }
+    GET /x/lsp/defs/<name>  a definition file, read-only (text/plain); with ?v=<defsTag>,
+                            that text and no later one
     GET /x/lsp/web/<name>   luau-lsp built for the browser: the script that loads it and
                             its WebAssembly (tools.web()), for js/lsp-worker.js
+
+  The definitions follow the game's documentation while this server runs (ext/defs.js).
+  A session keeps the ones it started with; one started after a change has the new ones.
+  A page asks the first address now and then, and starts its language server again when
+  the tag is another (js/lsp.js). The texts of the last few tags stay to be had by tag, so
+  what a page shows of a definition file is what its language server loaded.
 
   Where the build for the browser is there, the page runs the language server itself, in
   a worker, and asks this server only for those files and the definitions: no session, no
@@ -75,6 +83,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const core = require('./core');
 const tools = require('./tools');
+const defs = require('./defs');
 const ws = require('./ws');
 
 const { HttpError, PROJECT } = core;
@@ -108,20 +117,34 @@ const ERR = { parse: -32700, invalid: -32600, method: -32601, params: -32602, in
 /* ---------- Tools and definitions ---------- */
 
 const BIN = tools.bin('luau-lsp');
-const DEFS = (() => {
-  const files = tools.defs();
-  if (!files) return null;
-  try {
-    return files.map((file) => {
-      const text = fs.readFileSync(file, 'utf8');
-      const name = path.basename(file);
-      return { name, file, text, bytes: Buffer.byteLength(text), uri: `${DEFS_URI}/${name}` };
-    });
-  } catch (e) {
-    return null;
-  }
-})();
-const DEF_BY_NAME = new Map((DEFS || []).map((d) => [d.name, d]));
+const norm = (p) => (WIN ? p.replace(/\\/g, '/').toLowerCase() : p);
+
+// The definition files as they are now, with what is worked out of their text. They
+// change while the server runs (ext/defs.js): a session holds the ones its luau-lsp
+// was started with, and the last few stay to be asked for by tag.
+function apiOf(found) {
+  const files = found.files.map((f) => ({ name: f.name, file: f.file, text: f.text, bytes: Buffer.byteLength(f.text), uri: `${DEFS_URI}/${f.name}` }));
+  return {
+    tag: found.tag,
+    files,
+    byName: new Map(files.map((d) => [d.name, d])),
+    byPath: new Map(files.map((d) => [norm(d.file), d])),
+    // Where every declared global, type and member is, for go-to-definition.
+    index: indexDefinitions(files),
+    // Their real paths in luau-lsp's text, as the browser is to see them.
+    text: files.map((d) => replacer(textPattern(d.file), `/defs/${d.name}`)),
+  };
+}
+const KEPT = 4;
+const APIS = new Map(); // tag → definitions, the newest last
+let API = null;
+function adopt(found) {
+  API = apiOf(found);
+  APIS.delete(API.tag);
+  APIS.set(API.tag, API);
+  while (APIS.size > KEPT) APIS.delete(APIS.keys().next().value);
+}
+if (defs.current()) adopt(defs.current());
 
 // The build for the browser: two files, read once. Each is asked for by a tag of what it
 // holds, so a browser keeps it for good. The brotli form is made while the server starts
@@ -129,7 +152,7 @@ const DEF_BY_NAME = new Map((DEFS || []).map((d) => [d.name, d]));
 const WEB_TYPES = { '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm' };
 const WEB = (() => {
   const found = tools.web();
-  if (!found || !DEFS) return null;
+  if (!found || !API) return null;
   try {
     const files = new Map();
     const add = (file) => {
@@ -144,12 +167,6 @@ const WEB = (() => {
     return null;
   }
 })();
-
-const norm = (p) => (WIN ? p.replace(/\\/g, '/').toLowerCase() : p);
-const DEF_BY_PATH = new Map((DEFS || []).map((d) => [norm(d.file), d]));
-
-// Where every declared global, type and member is, for go-to-definition.
-const INDEX = indexDefinitions(DEFS || []);
 
 function indexDefinitions(defs) {
   const globals = new Map();
@@ -187,18 +204,18 @@ function indexDefinitions(defs) {
   return { globals, types, members, parents };
 }
 
-function findMember(type, name) {
-  for (let t = type, hops = 0; t && hops < 16; t = INDEX.parents.get(t), hops++) {
-    const loc = INDEX.members.has(t) && INDEX.members.get(t).get(name);
+function findMember(index, type, name) {
+  for (let t = type, hops = 0; t && hops < 16; t = index.parents.get(t), hops++) {
+    const loc = index.members.has(t) && index.members.get(t).get(name);
     if (loc) return loc;
   }
   return null;
 }
 
 // The declared names in a hover's type text that the definitions know.
-function typeNames(code) {
+function typeNames(index, code) {
   const t = code.replace(/^local\s+\w+\s*:\s*/, '').replace(/^type\s+\w+(?:<[^>]*>)?\s*=\s*/, '');
-  return (t.match(/[A-Za-z_]\w*/g) || []).filter((n) => INDEX.types.has(n) || INDEX.members.has(n));
+  return (t.match(/[A-Za-z_]\w*/g) || []).filter((n) => index.types.has(n) || index.members.has(n));
 }
 
 /* ---------- luau-lsp configuration ---------- */
@@ -419,7 +436,6 @@ const PRIVATE = [...new Set([os.tmpdir(), core.ROOT, tools.TOOLS_DIR, os.homedir
   .sort((a, b) => b.length - a.length)
   .map((p) => hider(textPattern(p)));
 if (WIN) PRIVATE.push(hider(/(?:file:\/\/\/?)?\/?\b[A-Za-z](?::|%3a)((?:[\\/][A-Za-z0-9_.%@~-]+)+)/gi));
-const DEF_TEXT = (DEFS || []).map((d) => replacer(textPattern(d.file), `/defs/${d.name}`));
 
 // Line `line` of `text` as [start, end) offsets, or null past the last line.
 function lineSpan(text, line) {
@@ -470,7 +486,11 @@ function prepareBase() {
   }
 }
 
-const available = Boolean(BIN && DEFS && prepareBase());
+const available = Boolean(BIN && API && prepareBase());
+
+// Following the documentation takes luau-lsp, which says whether new definitions load,
+// and the folder: without either the installed ones stay.
+if (available) defs.follow({ bin: BIN, base: BASE, onChange: adopt });
 
 function childEnv(dir) {
   const env = { TMPDIR: dir, TMP: dir, TEMP: dir };
@@ -498,7 +518,8 @@ class Session {
     this.projectDir = path.join(this.dir, 'project');
     this.rootUri = fileUri(this.projectDir);
     this.rootNorm = norm(this.projectDir);
-    this.text = [replacer(textPattern(this.projectDir), '/project'), ...DEF_TEXT, ...PRIVATE];
+    this.api = API; // the definitions its luau-lsp loads, whatever comes after
+    this.text = [replacer(textPattern(this.projectDir), '/project'), ...this.api.text, ...PRIVATE];
     this.child = null;
     this.exited = false;
     this.exiting = false;
@@ -537,7 +558,7 @@ class Session {
     if (this.ended) return void removeDir(this.dir);
     // Unnamed definitions load in the order given (named ones load in no fixed order),
     // and globals.d.luau needs the types of types.d.luau. Only paths of ours go here.
-    const args = ['lsp', '--stdio', ...DEFS.map((d) => '--definitions=' + d.file), '--settings=' + settings];
+    const args = ['lsp', '--stdio', ...this.api.files.map((d) => '--definitions=' + d.file), '--settings=' + settings];
     const child = spawn(BIN, args, { cwd: this.projectDir, env: childEnv(this.dir), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.child = child;
     child.on('error', () => this.end(1011, 'language server failed'));
@@ -764,7 +785,7 @@ class Session {
     let rel;
     try { rel = decodeURIComponent(m[2] || ''); } catch (e) { return null; }
     if (m[1] === 'defs') {
-      const def = DEF_BY_NAME.get(rel);
+      const def = this.api.byName.get(rel);
       return def ? fileUri(def.file) : null;
     }
     if (!rel) return this.rootUri;
@@ -1151,7 +1172,7 @@ class Session {
     const n = norm(u.path);
     if (n === this.rootNorm) return ROOT_URI + u.fragment;
     if (n.startsWith(this.rootNorm + '/')) return ROOT_URI + encodePath(u.path.slice(this.rootNorm.length).replace(/\\/g, '/')) + u.fragment;
-    const def = DEF_BY_PATH.get(n);
+    const def = this.api.byPath.get(n);
     return def ? def.uri + u.fragment : null;
   }
 
@@ -1221,12 +1242,13 @@ class Session {
     while (e < line.length && /\w/.test(line[e])) e++;
     if (s === e || /^\d/.test(line.slice(s, e))) return null;
     const word = line.slice(s, e);
+    const index = this.api.index;
 
     if (entry.method === 'textDocument/typeDefinition') {
       let code = await hover(s);
       if (/^function\s/.test(code)) code = code.slice(code.lastIndexOf('):') + 2);
-      const name = typeNames(code).find((n) => INDEX.types.has(n));
-      return name ? [INDEX.types.get(name)] : null;
+      const name = typeNames(index, code).find((n) => index.types.has(n));
+      return name ? [index.types.get(name)] : null;
     }
 
     let p = s - 1;
@@ -1237,15 +1259,15 @@ class Session {
       if (self) owners.push(self[1]);
       let r = p - 1;
       while (r >= 0 && /\s/.test(line[r])) r--;
-      if (r >= 0 && /\w/.test(line[r])) owners.push(...typeNames(await hover(r)));
+      if (r >= 0 && /\w/.test(line[r])) owners.push(...typeNames(index, await hover(r)));
       for (const owner of owners) {
-        const loc = findMember(owner, word);
+        const loc = findMember(index, owner, word);
         if (loc) return [loc];
       }
-      const all = [...INDEX.members.values()].map((m) => m.get(word)).filter(Boolean);
+      const all = [...index.members.values()].map((m) => m.get(word)).filter(Boolean);
       return all.length ? all.slice(0, 8) : null;
     }
-    const loc = INDEX.globals.get(word) || INDEX.types.get(word);
+    const loc = index.globals.get(word) || index.types.get(word);
     return loc ? [loc] : null;
   }
 }
@@ -1309,13 +1331,18 @@ async function open(req, socket, head) {
   new Session(conn, user);
 }
 
+// The definition files of now: their names, in the order they load, and the tag of their
+// text ('' where there are none).
+const definitions = () => ({ definitions: API ? API.files.map((d) => d.name) : [], defsTag: API ? API.tag : '' });
+
 module.exports = {
   name: 'lsp',
 
   async handle(req, res, url, parts) {
     if (!parts.length) throw new HttpError(426, 'upgrade-required');
-    if (parts.length !== 2 || (parts[0] !== 'defs' && parts[0] !== 'web')) return false;
+    if (parts.length > 2 || (parts[0] !== 'defs' && parts[0] !== 'web') || (parts.length < 2 && parts[0] !== 'defs')) return false;
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method-not-allowed');
+    if (parts.length === 1) return core.send(res, 200, Object.assign(definitions(), { commit: API ? defs.current().commit : '' }), { 'cache-control': 'no-store' });
     if (parts[0] === 'web') {
       const file = WEB && WEB.files.get(parts[1]);
       if (!file) throw new HttpError(404, 'not-found');
@@ -1335,12 +1362,16 @@ module.exports = {
       res.writeHead(200, Object.assign(headers, { 'content-type': file.type, 'content-length': body.length }, br ? { 'content-encoding': 'br' } : null));
       return void res.end(req.method === 'HEAD' ? undefined : body);
     }
-    const def = DEF_BY_NAME.get(parts[1]);
+    // Asked for by a tag still kept, it is that text, and a browser's for good. By a tag
+    // gone since, or by none, it is the text of now.
+    const v = url.searchParams.get('v');
+    const api = (v && APIS.get(v)) || API;
+    const def = api && api.byName.get(parts[1]);
     if (!def) throw new HttpError(404, 'not-found');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': def.bytes,
-      'cache-control': 'no-cache',
+      'cache-control': v === api.tag ? 'public, max-age=31536000, immutable' : 'no-cache',
       'x-content-type-options': 'nosniff',
     });
     res.end(req.method === 'HEAD' ? undefined : def.text);
@@ -1356,7 +1387,7 @@ module.exports = {
   },
 
   info() {
-    return {
+    return Object.assign(definitions(), {
       available,
       // The build for the browser, where it is there: { version, loader, wasm } (addresses).
       web: WEB ? { version: WEB.version, loader: WEB.loader, wasm: WEB.wasm } : null,
@@ -1364,7 +1395,6 @@ module.exports = {
       socket: SOCKET_PATH,
       root: ROOT_URI,
       defs: DEFS_URI,
-      definitions: (DEFS || []).map((d) => d.name),
       signIn: true,
       settings: true, // $/nt/settings is understood
       libs: true,     // and $/nt/libs, $/nt/lib
@@ -1379,6 +1409,6 @@ module.exports = {
         sessionsPerUser: PER_USER,
         idleSeconds: IDLE_MS / 1000,
       },
-    };
+    });
   },
 };

@@ -8,6 +8,9 @@ COPY styles ./styles
 COPY ext ./ext
 
 # Language server, bundler and API definitions, pinned by hash (see ext/tools.js).
+# The definitions are the ones to start from: the running server asks GitHub for newer
+# ones every NT_DEFS_EVERY minutes (10; 0 keeps to these) and needs to reach
+# api.github.com and raw.githubusercontent.com for that (ext/defs.js).
 RUN node ext/tools.js
 
 # Inside a container the server has to listen on all interfaces to be reachable.
